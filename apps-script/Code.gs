@@ -209,6 +209,8 @@ function valorar(ss, hoja, planId, puntos, yo) {
   if (!fila) return { ok: false, error: 'plan' };
   const fecha = hoja.getRange(fila, 5).getDisplayValue();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha >= hoyTxt()) return { ok: false, error: 'no_pasado' };
+  const apuntados = listaPara(hoja.getRange(fila, 9).getDisplayValue()).map(n => n.toLowerCase());
+  if (apuntados.indexOf(yo.toLowerCase()) < 0) return { ok: false, error: 'no_apuntado' };
   const sh = ss.getSheetByName(H_VAL);
   const filas = filasDe(sh, 4);
   const y = yo.toLowerCase();
