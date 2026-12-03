@@ -4,6 +4,7 @@
   const API = window.PLANES_API;
   const LS_CLAVE = 'planes_clave';
   const LS_CACHE = 'planes_cache';
+  const LS_YO = 'planes_yo';
 
   const CONCEPTOS = [
     { n: 'Gasolina', e: '⛽' },
@@ -25,7 +26,18 @@
   };
 
   let planes = [];
-  let editando = null; // id en edición
+  let usuarios = [];        // [{nombre, reclamado}]
+  let notas = [];           // notas visibles para mí
+  let valoraciones = {};    // planId -> {media, n, mio, votantes}
+  let yo = null;            // nombre identificado
+  let editando = null;      // id en edición
+  const desplegados = new Set();
+  const PLEGADO_MAX = 2;    // tarjetas desplegadas por sección
+  let calMes = (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })();
+
+  function sesion() {
+    try { return JSON.parse(store.get(LS_YO) || 'null'); } catch (e) { return null; }
+  }
 
   /* ---------- utilidades ---------- */
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -70,12 +82,17 @@
 
   /* ---------- API ---------- */
   async function apiList() {
-    const url = API + '?action=list&clave=' + encodeURIComponent(store.get(LS_CLAVE) || '') + '&t=' + Date.now();
+    const s = sesion() || {};
+    const url = API + '?action=list&clave=' + encodeURIComponent(store.get(LS_CLAVE) || '')
+      + (s.nombre ? '&usuario=' + encodeURIComponent(s.nombre) + '&codigo=' + encodeURIComponent(s.codigo || '') : '')
+      + '&t=' + Date.now();
     const r = await fetch(url);
     return r.json();
   }
   async function apiPost(body) {
     body.clave = store.get(LS_CLAVE) || '';
+    const s = sesion();
+    if (s && !body.usuario) { body.usuario = s.nombre; body.codigo = s.codigo; }
     const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
     return r.json();
   }
@@ -96,7 +113,7 @@
     return { prox, sin, pas };
   }
 
-  function tarjeta(p) {
+  function tarjeta(p, plegable) {
     const d = parseFecha(p.fecha);
     const dias = d ? diasHasta(d) : null;
     const pronto = dias !== null && dias >= 0 && dias <= 7;
@@ -148,6 +165,37 @@
          </a>`
       : '';
 
+    const misNotas = yo ? notas.filter(n => n.planId === p.id) : [];
+    const notasHtml = misNotas.length
+      ? `<div class="notas">${misNotas.map(n => {
+          const enviada = n.autor.toLowerCase() === yo.toLowerCase();
+          const meta = enviada
+            ? (n.para.toLowerCase() === yo.toLowerCase() ? 'Nota para ti' : `Para ${esc(n.para)}`)
+            : `De ${esc(n.autor)} · solo para ti`;
+          return `<div class="nota ${enviada ? 'nota--enviada' : 'nota--recibida'}">
+              <span class="nota__meta">🔒 ${meta}</span>
+              <p>${esc(n.texto)}</p>
+              ${enviada ? `<button type="button" class="nota__x" data-borrar-nota="${esc(n.id)}" aria-label="Borrar nota">×</button>` : ''}
+            </div>`;
+        }).join('')}</div>`
+      : '';
+
+    const pasado = d && dias < 0;
+    const v = valoraciones[p.id];
+    const rating = pasado
+      ? `<div class="rating">
+           <div class="rating__media">${v
+             ? `<span class="rating__num">★ ${String(v.media).replace('.', ',')}</span><span class="muted">/ 10 · ${v.n} ${v.n === 1 ? 'voto' : 'votos'}</span>`
+             : `<span class="muted">Sin valorar todavía</span>`}</div>
+           ${yo ? `<div class="rating__mio">
+             <span class="muted">${v && v.mio ? 'Tu voto' : 'Valóralo'}</span>
+             <div class="stars" data-rate="${esc(p.id)}" style="--mio:${v && v.mio ? v.mio : 0}">
+               ${Array.from({ length: 10 }, (_, i) => `<button type="button" data-pts="${i + 1}" class="${v && v.mio > i ? 'on' : ''}" aria-label="${i + 1} de 10">★</button>`).join('')}
+             </div>
+           </div>` : ''}
+         </div>`
+      : '';
+
     const cal = d
       ? `<div class="cal">
            <button type="button" class="calbtn" data-cal="${esc(p.id)}" aria-expanded="false">
@@ -172,12 +220,19 @@
       <button class="iconbtn card__edit" type="button" data-editar="${esc(p.id)}" aria-label="Editar plan">
         <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>
       </button>
+      ${plegable ? `<button class="iconbtn card__fold" type="button" data-plegar="${esc(p.id)}" aria-label="Plegar tarjeta" title="Plegar">
+        <svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>` : ''}
       ${p.descripcion ? `<p class="card__desc">${esc(p.descripcion)}</p>` : ''}
       ${people}
       ${parking}
       ${links ? `<div class="links">${links}</div>` : ''}
       ${budget}
-      ${cal}
+      ${rating}
+      ${notasHtml}
+      <div class="card__actions">
+        ${cal}
+        ${yo ? `<button type="button" class="calbtn" data-nota="${esc(p.id)}">🔒 Nota privada</button>` : ''}
+      </div>
     </article>`;
   }
 
@@ -294,16 +349,108 @@
     if (!e.target.closest('.cal')) cerrarMenusCal();
   });
 
+  function mini(p) {
+    const d = parseFecha(p.fecha);
+    const dias = d ? diasHasta(d) : null;
+    const pronto = dias !== null && dias >= 0 && dias <= 7;
+    return `<button type="button" class="mini ${!d ? 'mini--sinfecha' : ''} ${pronto ? 'mini--pronto' : ''}" data-desplegar="${esc(p.id)}" data-id="${esc(p.id)}">
+        ${d ? `<span class="mini__fecha"><b>${d.getDate()}</b>${esc(d.toLocaleDateString('es-ES', { month: 'short' }).replace('.', ''))}</span>`
+            : `<span class="mini__fecha mini__fecha--none"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></span>`}
+        <span class="mini__txt"><span class="mini__titulo">${p.titulo ? esc(p.titulo) : 'Plan sin título'}</span>
+          <span class="mini__when">${d ? cuando(dias) : 'Cuando surja'}${(p.participantes || []).length ? ' · ' + p.participantes.length + ' ' + (p.participantes.length === 1 ? 'persona' : 'personas') : ''}</span></span>
+        <svg class="mini__chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>`;
+  }
+
+  function pintarSeccion(lista, gridSel, minisSel) {
+    const llenas = [], plegadas = [];
+    lista.forEach((p, i) => (i < PLEGADO_MAX || desplegados.has(p.id) ? llenas : plegadas).push(p));
+    $(gridSel).innerHTML = llenas.map(p => tarjeta(p, desplegados.has(p.id) && lista.indexOf(p) >= PLEGADO_MAX)).join('');
+    $(minisSel).innerHTML = plegadas.length
+      ? `<p class="minis__label">${plegadas.length} ${plegadas.length === 1 ? 'plan más' : 'planes más'} · pulsa para desplegar</p>
+         <div class="minis__grid">${plegadas.map(mini).join('')}</div>`
+      : '';
+  }
+
   function render() {
     const { prox, sin, pas } = ordenar(planes);
-    $('#gridProximos').innerHTML = prox.map(tarjeta).join('');
-    $('#gridSinFecha').innerHTML = sin.map(tarjeta).join('');
-    $('#gridPasados').innerHTML = pas.map(tarjeta).join('');
+    pintarSeccion(prox, '#gridProximos', '#minisProximos');
+    pintarSeccion(sin, '#gridSinFecha', '#minisSinFecha');
+    $('#gridPasados').innerHTML = pas.map(p => tarjeta(p, false)).join('');
     $('#secProximos').hidden = !prox.length;
     $('#secSinFecha').hidden = !sin.length;
     $('#secPasados').hidden = !pas.length;
+    $('#secCalendario').hidden = !planes.length;
     $('#numPasados').textContent = pas.length;
     $('#empty').hidden = planes.length > 0;
+    pintarCalendario();
+    pintarYo();
+  }
+
+  /* ---------- calendario mensual ---------- */
+  const isoDia = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  function pintarCalendario() {
+    const porDia = {};
+    planes.forEach(p => { if (parseFecha(p.fecha)) (porDia[p.fecha] = porDia[p.fecha] || []).push(p); });
+    const titulo = calMes.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+    $('#calMesTitulo').textContent = titulo.charAt(0).toUpperCase() + titulo.slice(1);
+    const inicio = new Date(calMes);
+    inicio.setDate(1 - ((calMes.getDay() + 6) % 7)); // lunes de la primera semana
+    const hoyIso = isoDia(hoy());
+    let html = '';
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(inicio); d.setDate(inicio.getDate() + i);
+      if (i === 35 && d.getMonth() !== calMes.getMonth()) break; // 5 semanas bastan
+      const iso = isoDia(d);
+      const evs = porDia[iso] || [];
+      const fuera = d.getMonth() !== calMes.getMonth();
+      const cls = ['dia', fuera && 'dia--fuera', iso === hoyIso && 'dia--hoy', evs.length && 'dia--plan', evs.length && iso < hoyIso && 'dia--pasado'].filter(Boolean).join(' ');
+      html += `<button type="button" class="${cls}" ${evs.length ? `data-dia="${iso}"` : 'tabindex="-1"'} title="${esc(evs.map(e => e.titulo || 'Plan').join(' · '))}">
+          <span class="dia__n">${d.getDate()}</span>
+          ${evs.slice(0, 2).map(e => `<span class="dia__ev">${esc(e.titulo || 'Plan')}</span>`).join('')}
+          ${evs.length > 2 ? `<span class="dia__mas">+${evs.length - 2}</span>` : ''}
+          ${evs.length ? `<span class="dia__dots">${evs.slice(0, 3).map(() => '<i></i>').join('')}</span>` : ''}
+        </button>`;
+    }
+    $('#calGrid').innerHTML = html;
+    $('#calLista').hidden = true;
+  }
+
+  document.addEventListener('click', e => {
+    const mes = e.target.closest('[data-mes]');
+    if (mes) { calMes = new Date(calMes.getFullYear(), calMes.getMonth() + Number(mes.dataset.mes), 1); pintarCalendario(); return; }
+    if (e.target.closest('#calHoy')) { const d = new Date(); calMes = new Date(d.getFullYear(), d.getMonth(), 1); pintarCalendario(); return; }
+    const dia = e.target.closest('[data-dia]');
+    if (dia) {
+      const evs = planes.filter(p => p.fecha === dia.dataset.dia);
+      if (evs.length === 1) { irA(evs[0].id); return; }
+      let fecha = parseFecha(dia.dataset.dia).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+      fecha = fecha.charAt(0).toUpperCase() + fecha.slice(1);
+      const l = $('#calLista');
+      l.innerHTML = `<span class="calmes__lista-t">${esc(fecha)}</span>` +
+        evs.map(p => `<button type="button" class="pick" data-ir="${esc(p.id)}">${esc(p.titulo || 'Plan')} →</button>`).join('');
+      l.hidden = false;
+      return;
+    }
+    const ir = e.target.closest('[data-ir]');
+    if (ir) { irA(ir.dataset.ir); return; }
+    const des = e.target.closest('[data-desplegar]');
+    if (des) { desplegados.add(des.dataset.desplegar); render(); irA(des.dataset.desplegar, true); return; }
+    const pleg = e.target.closest('[data-plegar]');
+    if (pleg) { desplegados.delete(pleg.dataset.plegar); render(); return; }
+  });
+
+  function irA(id, sinScrollSiVisible) {
+    const p = planes.find(x => x.id === id);
+    if (!p) return;
+    const d = parseFecha(p.fecha);
+    if (d && d < hoy()) document.querySelector('.pasados').open = true;
+    let el = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
+    if (!el) { desplegados.add(id); render(); el = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`); }
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (!sinScrollSiVisible || r.top < 0 || r.bottom > innerHeight) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.remove('card--flash'); void el.offsetWidth; el.classList.add('card--flash');
   }
 
   function skeleton() {
@@ -313,20 +460,40 @@
     $('#empty').hidden = true;
   }
 
+  function guardarCache() {
+    store.set(LS_CACHE, JSON.stringify({ planes, usuarios, notas, valoraciones, yo }));
+  }
+
+  function aplicarDatos(r) {
+    planes = r.planes || [];
+    usuarios = r.usuarios || [];
+    notas = r.notas || [];
+    valoraciones = r.valoraciones || {};
+    yo = r.yo || null;
+  }
+
   async function cargar() {
     const cache = store.get(LS_CACHE);
-    if (cache) { try { planes = JSON.parse(cache); render(); } catch (e) { skeleton(); } }
-    else skeleton();
+    if (cache) {
+      try {
+        const c = JSON.parse(cache);
+        if (Array.isArray(c)) aplicarDatos({ planes: c }); else aplicarDatos(c);
+        if (!sesion()) { yo = null; notas = []; }
+        render();
+      } catch (e) { skeleton(); }
+    } else skeleton();
     try {
       const r = await apiList();
       if (!r.ok) {
         if (r.error === 'clave') return pedirClave(true);
         throw new Error(r.error);
       }
-      planes = r.planes || [];
-      store.set(LS_CACHE, JSON.stringify(planes));
+      if (r.sesionInvalida) store.del(LS_YO);
+      aplicarDatos(r);
+      guardarCache();
       status('');
       render();
+      if (!yo) abrirQuien();
     } catch (e) {
       status('No se ha podido conectar con la hoja de cálculo. ' + (cache ? 'Mostrando la última copia guardada.' : 'Revisa la conexión y recarga.'), true);
       if (!cache) { planes = []; render(); $('#empty').hidden = true; }
@@ -351,7 +518,7 @@
     cargar();
   });
   $('#dlgClave').addEventListener('cancel', e => e.preventDefault());
-  $('#btnSalir').addEventListener('click', () => { store.del(LS_CLAVE); store.del(LS_CACHE); planes = []; render(); pedirClave(false); });
+  $('#btnSalir').addEventListener('click', () => { store.del(LS_CLAVE); store.del(LS_CACHE); planes = []; notas = []; render(); pedirClave(false); });
 
   /* ---------- formulario ---------- */
   const form = $('#formPlan');
@@ -420,6 +587,7 @@
          <button type="button" data-quitar-persona="${i}" aria-label="Quitar ${esc(n)}">×</button></span>`).join('');
     const usados = new Set(personas.map(n => n.toLowerCase()));
     const conocidos = new Map();
+    usuarios.forEach(u => { if (!usados.has(u.nombre.toLowerCase())) conocidos.set(u.nombre.toLowerCase(), u.nombre); });
     planes.forEach(p => (p.participantes || []).forEach(n => { if (!usados.has(n.toLowerCase())) conocidos.set(n.toLowerCase(), n); }));
     $('#peopleSuggest').innerHTML = [...conocidos.values()].sort((a, b) => a.localeCompare(b, 'es'))
       .map(n => `<button type="button" class="pick" data-sugerida="${esc(n)}">＋ ${esc(n)}</button>`).join('');
@@ -551,6 +719,236 @@
     } catch (err) {
       toast('No se pudo borrar', true);
     } finally { b.disabled = false; }
+  });
+
+  /* ---------- ¿quién eres? ---------- */
+  const dlgQuien = $('#dlgQuien');
+  let quienElegido = null;
+  dlgQuien.addEventListener('cancel', e => e.preventDefault());
+
+  function vistaQuien(v) {
+    $('#quienElegir').hidden = v !== 'elegir';
+    $('#quienConfirmar').hidden = v !== 'confirmar';
+    $('#formLogin').hidden = v !== 'login';
+  }
+
+  function abrirQuien() {
+    const lista = [...usuarios].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+    $('#quienLista').innerHTML = lista.length
+      ? lista.map(u => `<button type="button" class="quien-btn ${u.reclamado ? 'quien-btn--usado' : ''}" data-quien="${esc(u.nombre)}">
+          <span class="avatar" style="--h:${hue(u.nombre)}">${esc(iniciales(u.nombre))}</span>
+          <span>${esc(u.nombre)}</span>
+          ${u.reclamado ? '<small>en uso</small>' : ''}
+        </button>`).join('')
+      : '<p class="muted">Todavía no hay nombres. Añádelos en la pestaña «Usuarios» de la hoja.</p>';
+    vistaQuien('elegir');
+    if (!dlgQuien.open) dlgQuien.showModal();
+  }
+
+  $('#quienLista').addEventListener('click', e => {
+    const b = e.target.closest('[data-quien]');
+    if (!b) return;
+    quienElegido = b.dataset.quien;
+    const u = usuarios.find(x => x.nombre === quienElegido);
+    if (u && u.reclamado) {
+      $('#loginNombre').textContent = quienElegido;
+      $('#loginError').hidden = true;
+      $('#formLogin').reset();
+      vistaQuien('login');
+      $('#formLogin').codigo.focus();
+    } else {
+      $('#confNombre').textContent = quienElegido;
+      $('#confError').hidden = true;
+      vistaQuien('confirmar');
+    }
+  });
+  dlgQuien.addEventListener('click', e => { if (e.target.closest('[data-quien-volver]')) vistaQuien('elegir'); });
+
+  $('#confOk').addEventListener('click', async () => {
+    const b = $('#confOk');
+    b.disabled = true;
+    try {
+      const r = await apiPost({ action: 'claim', nombre: quienElegido, usuario: '' });
+      if (!r.ok) {
+        const msg = r.error === 'ocupado' ? 'Otra persona acaba de elegir este nombre. Si eres tú, entra con tu código.' : 'No se pudo completar. Inténtalo de nuevo.';
+        $('#confError').textContent = msg; $('#confError').hidden = false;
+        if (r.error === 'ocupado') { const u = usuarios.find(x => x.nombre === quienElegido); if (u) u.reclamado = true; }
+        return;
+      }
+      store.set(LS_YO, JSON.stringify({ nombre: r.yo, codigo: r.codigo }));
+      dlgQuien.close();
+      mostrarCodigo();
+      cargar();
+    } catch (err) {
+      $('#confError').textContent = 'Sin conexión. Inténtalo de nuevo.'; $('#confError').hidden = false;
+    } finally { b.disabled = false; }
+  });
+
+  $('#formLogin').addEventListener('submit', async e => {
+    e.preventDefault();
+    const codigo = e.target.codigo.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!codigo) return;
+    const btn = e.target.querySelector('[type=submit]');
+    btn.disabled = true;
+    try {
+      const r = await apiPost({ action: 'login', usuario: quienElegido, codigo });
+      if (!r.ok) { $('#loginError').hidden = false; return; }
+      store.set(LS_YO, JSON.stringify({ nombre: r.yo, codigo }));
+      dlgQuien.close();
+      toast('¡Hola, ' + r.yo + '!');
+      cargar();
+    } catch (err) {
+      $('#loginError').textContent = 'Sin conexión. Inténtalo de nuevo.'; $('#loginError').hidden = false;
+    } finally { btn.disabled = false; }
+  });
+
+  /* ---------- menú de usuario ---------- */
+  function pintarYo() {
+    $('#yo').hidden = !yo;
+    if (!yo) return;
+    $('#yoNombre').textContent = yo;
+    const av = $('#yoAvatar');
+    av.textContent = iniciales(yo);
+    av.style.setProperty('--h', hue(yo));
+  }
+  const menuYo = $('#menuYo');
+  function cerrarMenuYo() { menuYo.hidden = true; $('#btnYo').setAttribute('aria-expanded', 'false'); resetSalir(); }
+  $('#btnYo').addEventListener('click', e => {
+    e.stopPropagation();
+    menuYo.hidden = !menuYo.hidden;
+    $('#btnYo').setAttribute('aria-expanded', String(!menuYo.hidden));
+    if (menuYo.hidden) resetSalir();
+  });
+  document.addEventListener('click', e => { if (!menuYo.hidden && !e.target.closest('#yo')) cerrarMenuYo(); });
+
+  function formatoCodigo(c) { c = String(c || ''); return c.length === 8 ? c.slice(0, 4) + '-' + c.slice(4) : c; }
+  function mostrarCodigo() {
+    const s = sesion();
+    if (!s) return;
+    $('#codigoTxt').textContent = formatoCodigo(s.codigo);
+    $('#dlgCodigo').showModal();
+  }
+  $('#mnCodigo').addEventListener('click', () => { cerrarMenuYo(); mostrarCodigo(); });
+  $('#btnCopiarCodigo').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('#codigoTxt').textContent); toast('Código copiado'); }
+    catch (e) { toast('No se pudo copiar; apúntalo a mano', true); }
+  });
+  document.addEventListener('click', e => { const b = e.target.closest('[data-cerrar-dlg]'); if (b) b.closest('dialog').close(); });
+
+  $('#mnPersona').addEventListener('click', () => {
+    cerrarMenuYo();
+    $('#formPersona').reset();
+    $('#personaError').hidden = true;
+    $('#dlgPersona').showModal();
+    $('#formPersona').nombre.focus();
+  });
+  $('#formPersona').addEventListener('submit', async e => {
+    e.preventDefault();
+    const nombre = e.target.nombre.value.trim();
+    if (!nombre) return;
+    const btn = e.target.querySelector('[type=submit]');
+    btn.disabled = true;
+    try {
+      const r = await apiPost({ action: 'addUser', nombre });
+      if (!r.ok) {
+        $('#personaError').textContent = r.error === 'existe' ? 'Ese nombre ya está en la lista.' : 'No se pudo añadir. Inténtalo de nuevo.';
+        $('#personaError').hidden = false;
+        return;
+      }
+      usuarios.push({ nombre: r.nombre, reclamado: false });
+      guardarCache();
+      $('#dlgPersona').close();
+      toast(r.nombre + ' ya puede entrar con su nombre');
+    } catch (err) {
+      $('#personaError').textContent = 'Sin conexión.'; $('#personaError').hidden = false;
+    } finally { btn.disabled = false; }
+  });
+
+  function resetSalir() { const b = $('#mnSalir'); delete b.dataset.seguro; b.textContent = '↩ Salir en este dispositivo'; }
+  $('#mnSalir').addEventListener('click', e => {
+    e.stopPropagation();
+    const b = $('#mnSalir');
+    if (!b.dataset.seguro) { b.dataset.seguro = '1'; b.textContent = '¿Seguro? Necesitarás tu código para volver'; return; }
+    cerrarMenuYo();
+    store.del(LS_YO);
+    yo = null; notas = [];
+    guardarCache();
+    render();
+    abrirQuien();
+  });
+
+  /* ---------- notas privadas ---------- */
+  let notaPlan = null;
+  document.addEventListener('click', async e => {
+    const bn = e.target.closest('[data-nota]');
+    if (bn) {
+      notaPlan = bn.dataset.nota;
+      const p = planes.find(x => x.id === notaPlan);
+      $('#notaPlan').textContent = p ? (p.titulo || 'Plan sin título') : '';
+      const otros = usuarios.map(u => u.nombre).filter(n => n.toLowerCase() !== (yo || '').toLowerCase()).sort((a, b) => a.localeCompare(b, 'es'));
+      $('#notaPara').innerHTML = otros.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('')
+        + `<option value="${esc(yo)}">Solo yo (${esc(yo)})</option>`;
+      $('#formNota').texto.value = '';
+      $('#dlgNota').showModal();
+      $('#formNota').texto.focus();
+      return;
+    }
+    const bx = e.target.closest('[data-borrar-nota]');
+    if (bx) {
+      if (!bx.dataset.seguro) { bx.dataset.seguro = '1'; bx.textContent = '¿Borrar?'; bx.classList.add('nota__x--confirm'); return; }
+      const id = bx.dataset.borrarNota;
+      try {
+        const r = await apiPost({ action: 'deleteNota', id });
+        if (!r.ok) throw new Error(r.error);
+        notas = notas.filter(n => n.id !== id);
+        guardarCache(); render(); toast('Nota borrada');
+      } catch (err) { toast('No se pudo borrar la nota', true); }
+    }
+  });
+  $('#formNota').addEventListener('submit', async e => {
+    e.preventDefault();
+    const texto = e.target.texto.value.trim();
+    if (!texto) return;
+    const btn = $('#btnGuardarNota');
+    btn.disabled = true;
+    try {
+      const r = await apiPost({ action: 'saveNota', planId: notaPlan, para: e.target.para.value, texto });
+      if (!r.ok) throw new Error(r.error);
+      notas.push(r.nota);
+      guardarCache(); render();
+      $('#dlgNota').close();
+      toast(r.nota.para.toLowerCase() === yo.toLowerCase() ? 'Nota guardada (solo tú la verás)' : 'Nota guardada: solo la verá ' + r.nota.para);
+    } catch (err) {
+      toast(err.message === 'sesion' ? 'Tu sesión no es válida; vuelve a entrar' : 'No se pudo guardar la nota', true);
+    } finally { btn.disabled = false; }
+  });
+
+  /* ---------- valoraciones ---------- */
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-rate] [data-pts]');
+    if (!b) return;
+    const planId = b.closest('[data-rate]').dataset.rate;
+    const puntos = Number(b.dataset.pts);
+    try {
+      const r = await apiPost({ action: 'rate', planId, puntos });
+      if (!r.ok) throw new Error(r.error);
+      valoraciones[planId] = r.resumen;
+      guardarCache(); render();
+      toast('Has puntuado con ' + puntos + ' / 10');
+    } catch (err) {
+      toast(err.message === 'no_pasado' ? 'Solo se pueden valorar planes ya vividos' : 'No se pudo guardar tu voto', true);
+    }
+  });
+  document.addEventListener('mouseover', e => {
+    const b = e.target.closest('[data-rate] [data-pts]');
+    const cont = e.target.closest('[data-rate]');
+    if (!cont) return;
+    const n = b ? Number(b.dataset.pts) : 0;
+    cont.querySelectorAll('[data-pts]').forEach(x => x.classList.toggle('hover', Number(x.dataset.pts) <= n));
+  });
+  document.addEventListener('mouseout', e => {
+    const cont = e.target.closest('[data-rate]');
+    if (cont && !cont.contains(e.relatedTarget)) cont.querySelectorAll('[data-pts]').forEach(x => x.classList.remove('hover'));
   });
 
   /* ---------- inicio ---------- */

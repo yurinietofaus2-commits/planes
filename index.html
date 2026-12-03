@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Nunito+Sans:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
   <div class="paper"></div>
@@ -27,10 +27,23 @@
           <p class="brand__sub">Cuaderno de salidas y escapadas</p>
         </div>
       </div>
-      <button class="btn btn--primary" id="btnNuevo" type="button">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        Nuevo plan
-      </button>
+      <div class="top__actions">
+        <div class="yo" id="yo" hidden>
+          <button type="button" class="yo__btn" id="btnYo" aria-haspopup="true" aria-expanded="false">
+            <span class="avatar" id="yoAvatar"></span><span id="yoNombre"></span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="yo__menu" id="menuYo" hidden>
+            <button type="button" id="mnCodigo">🔑 Mi código personal</button>
+            <button type="button" id="mnPersona">＋ Añadir persona</button>
+            <button type="button" id="mnSalir">↩ Salir en este dispositivo</button>
+          </div>
+        </div>
+        <button class="btn btn--primary" id="btnNuevo" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          Nuevo plan
+        </button>
+      </div>
     </div>
   </header>
 
@@ -40,11 +53,29 @@
     <section id="secProximos">
       <h2 class="sec-title"><span>Próximos</span></h2>
       <div class="grid" id="gridProximos"></div>
+      <div class="minis" id="minisProximos"></div>
+    </section>
+
+    <section id="secCalendario">
+      <h2 class="sec-title"><span>Calendario</span></h2>
+      <div class="calmes">
+        <div class="calmes__head">
+          <button type="button" class="iconbtn" data-mes="-1" aria-label="Mes anterior"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+          <strong id="calMesTitulo"></strong>
+          <button type="button" class="iconbtn" data-mes="1" aria-label="Mes siguiente"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+          <span class="spacer"></span>
+          <button type="button" class="linkbtn" id="calHoy">Hoy</button>
+        </div>
+        <div class="calmes__dow"><span>L</span><span>M</span><span>X</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
+        <div class="calmes__grid" id="calGrid"></div>
+        <div class="calmes__lista" id="calLista" hidden></div>
+      </div>
     </section>
 
     <section id="secSinFecha">
       <h2 class="sec-title"><span>Sin fecha</span></h2>
       <div class="grid" id="gridSinFecha"></div>
+      <div class="minis" id="minisSinFecha"></div>
     </section>
 
     <section id="secPasados">
@@ -167,9 +198,95 @@
     </form>
   </dialog>
 
+  <!-- ¿Quién eres? -->
+  <dialog id="dlgQuien" class="dlg dlg--small">
+    <div class="dlg__body quien">
+      <h2>¿Quién eres?</h2>
+      <div id="quienElegir">
+        <p class="muted">Elige tu nombre. Solo se hace una vez en cada navegador.</p>
+        <div class="quien-lista" id="quienLista"></div>
+        <p class="muted small">¿No apareces? Pide a alguien que ya haya entrado que te añada desde el menú con su nombre, arriba a la derecha.</p>
+      </div>
+      <div id="quienConfirmar" hidden>
+        <p>Vas a entrar como <b id="confNombre"></b>. Este nombre quedará reservado para ti y nadie más podrá elegirlo.</p>
+        <p class="error" id="confError" hidden></p>
+        <div class="row row--end">
+          <button type="button" class="btn btn--ghost btn--sm" data-quien-volver>Volver</button>
+          <button type="button" class="btn btn--primary btn--sm" id="confOk">Soy yo, entrar</button>
+        </div>
+      </div>
+      <form id="formLogin" hidden autocomplete="off">
+        <p><b id="loginNombre"></b> ya está en uso. Si eres tú, escribe tu código personal (lo ves en el menú con tu nombre en el otro dispositivo).</p>
+        <input name="codigo" type="text" placeholder="XXXX-XXXX" maxlength="12" autocapitalize="characters" spellcheck="false">
+        <p class="error" id="loginError" hidden>Código incorrecto.</p>
+        <div class="row row--end">
+          <button type="button" class="btn btn--ghost btn--sm" data-quien-volver>Volver</button>
+          <button type="submit" class="btn btn--primary btn--sm">Entrar</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Mi código -->
+  <dialog id="dlgCodigo" class="dlg dlg--small">
+    <div class="dlg__body">
+      <h2>Tu código personal</h2>
+      <p class="muted">Guárdalo. Lo necesitarás para entrar con tu nombre desde otro móvil u ordenador.</p>
+      <div class="codigo" id="codigoTxt"></div>
+    </div>
+    <footer class="dlg__foot">
+      <button type="button" class="btn btn--ghost" id="btnCopiarCodigo">Copiar</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn--primary" data-cerrar-dlg>Hecho</button>
+    </footer>
+  </dialog>
+
+  <!-- Añadir persona -->
+  <dialog id="dlgPersona" class="dlg dlg--small">
+    <form id="formPersona" autocomplete="off">
+      <div class="dlg__body">
+        <h2>Añadir persona</h2>
+        <p class="muted">Aparecerá en la lista de «¿Quién eres?» para que pueda entrar con su nombre.</p>
+        <label class="field">
+          <span>Nombre</span>
+          <input name="nombre" type="text" maxlength="40" required>
+        </label>
+        <p class="error" id="personaError" hidden></p>
+      </div>
+      <footer class="dlg__foot">
+        <span class="spacer"></span>
+        <button type="button" class="btn btn--ghost" data-cerrar-dlg>Cancelar</button>
+        <button type="submit" class="btn btn--primary">Añadir</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Nota privada -->
+  <dialog id="dlgNota" class="dlg dlg--small">
+    <form id="formNota" autocomplete="off">
+      <div class="dlg__body">
+        <h2>Nota privada</h2>
+        <p class="muted" id="notaPlan"></p>
+        <label class="field">
+          <span>Solo la verá</span>
+          <select name="para" id="notaPara"></select>
+        </label>
+        <label class="field">
+          <span>Nota</span>
+          <textarea name="texto" rows="4" maxlength="2000" required placeholder="Escribe aquí tu nota…"></textarea>
+        </label>
+      </div>
+      <footer class="dlg__foot">
+        <span class="spacer"></span>
+        <button type="button" class="btn btn--ghost" data-cerrar-dlg>Cancelar</button>
+        <button type="submit" class="btn btn--primary" id="btnGuardarNota">Guardar nota</button>
+      </footer>
+    </form>
+  </dialog>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="config.js?v=6"></script>
-  <script src="app.js?v=6"></script>
+  <script src="config.js?v=7"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>
