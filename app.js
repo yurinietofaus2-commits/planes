@@ -32,7 +32,7 @@
   let yo = null;            // nombre identificado
   let editando = null;      // id en edición
   const desplegados = new Set();
-  const PLEGADO_MAX = 2;    // tarjetas desplegadas por sección
+  const PLEGADO_MAX = 0;    // tarjetas desplegadas por defecto en cada sección (0 = todas plegadas)
   let calMes = (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })();
 
   function sesion() {
@@ -169,9 +169,11 @@
     const notasHtml = misNotas.length
       ? `<div class="notas">${misNotas.map(n => {
           const enviada = n.autor.toLowerCase() === yo.toLowerCase();
+          const para = (Array.isArray(n.para) ? n.para : [n.para]).filter(x => x && x.toLowerCase() !== n.autor.toLowerCase());
+          const otros = para.filter(x => x.toLowerCase() !== yo.toLowerCase());
           const meta = enviada
-            ? (n.para.toLowerCase() === yo.toLowerCase() ? 'Nota para ti' : `Para ${esc(n.para)}`)
-            : `De ${esc(n.autor)} · solo para ti`;
+            ? (para.length ? `Tú y ${esc(para.join(', '))}` : 'Solo para ti')
+            : `De ${esc(n.autor)} · ${otros.length ? 'para ti, ' + esc(otros.join(', ')) : 'solo para ti'}`;
           return `<div class="nota ${enviada ? 'nota--enviada' : 'nota--recibida'}">
               <span class="nota__meta">🔒 ${meta}</span>
               <p>${esc(n.texto)}</p>
@@ -367,7 +369,7 @@
     lista.forEach((p, i) => (i < PLEGADO_MAX || desplegados.has(p.id) ? llenas : plegadas).push(p));
     $(gridSel).innerHTML = llenas.map(p => tarjeta(p, desplegados.has(p.id) && lista.indexOf(p) >= PLEGADO_MAX)).join('');
     $(minisSel).innerHTML = plegadas.length
-      ? `<p class="minis__label">${plegadas.length} ${plegadas.length === 1 ? 'plan más' : 'planes más'} · pulsa para desplegar</p>
+      ? `<p class="minis__label">${plegadas.length} ${plegadas.length === 1 ? 'plan' : 'planes'}${llenas.length ? ' más' : ''} · pulsa para desplegar</p>
          <div class="minis__grid">${plegadas.map(mini).join('')}</div>`
       : '';
   }
@@ -376,7 +378,7 @@
     const { prox, sin, pas } = ordenar(planes);
     pintarSeccion(prox, '#gridProximos', '#minisProximos');
     pintarSeccion(sin, '#gridSinFecha', '#minisSinFecha');
-    $('#gridPasados').innerHTML = pas.map(p => tarjeta(p, false)).join('');
+    pintarSeccion(pas, '#gridPasados', '#minisPasados');
     $('#secProximos').hidden = !prox.length;
     $('#secSinFecha').hidden = !sin.length;
     $('#secPasados').hidden = !pas.length;
@@ -886,8 +888,9 @@
       const p = planes.find(x => x.id === notaPlan);
       $('#notaPlan').textContent = p ? (p.titulo || 'Plan sin título') : '';
       const otros = usuarios.map(u => u.nombre).filter(n => n.toLowerCase() !== (yo || '').toLowerCase()).sort((a, b) => a.localeCompare(b, 'es'));
-      $('#notaPara').innerHTML = otros.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('')
-        + `<option value="${esc(yo)}">Solo yo (${esc(yo)})</option>`;
+      $('#notaPara').innerHTML = otros.length
+        ? otros.map(n => `<label class="para-op"><input type="checkbox" value="${esc(n)}"><span class="avatar" style="--h:${hue(n)}">${esc(iniciales(n))}</span>${esc(n)}</label>`).join('')
+        : '<p class="muted small">Todavía no hay más personas.</p>';
       $('#formNota').texto.value = '';
       $('#dlgNota').showModal();
       $('#formNota').texto.focus();
@@ -912,12 +915,13 @@
     const btn = $('#btnGuardarNota');
     btn.disabled = true;
     try {
-      const r = await apiPost({ action: 'saveNota', planId: notaPlan, para: e.target.para.value, texto });
+      const para = [...document.querySelectorAll('#notaPara input:checked')].map(i => i.value);
+      const r = await apiPost({ action: 'saveNota', planId: notaPlan, para, texto });
       if (!r.ok) throw new Error(r.error);
       notas.push(r.nota);
       guardarCache(); render();
       $('#dlgNota').close();
-      toast(r.nota.para.toLowerCase() === yo.toLowerCase() ? 'Nota guardada (solo tú la verás)' : 'Nota guardada: solo la verá ' + r.nota.para);
+      toast(r.nota.para.length ? 'Nota guardada: la veréis tú y ' + r.nota.para.join(', ') : 'Nota guardada (solo tú la verás)');
     } catch (err) {
       toast(err.message === 'sesion' ? 'Tu sesión no es válida; vuelve a entrar' : 'No se pudo guardar la nota', true);
     } finally { btn.disabled = false; }

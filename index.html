@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Nunito+Sans:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=7">
+  <link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
   <div class="paper"></div>
@@ -82,6 +82,7 @@
       <details class="pasados">
         <summary class="sec-title"><span>Ya vividos</span><small id="numPasados"></small></summary>
         <div class="grid" id="gridPasados"></div>
+        <div class="minis" id="minisPasados"></div>
       </details>
     </section>
 
@@ -267,10 +268,11 @@
       <div class="dlg__body">
         <h2>Nota privada</h2>
         <p class="muted" id="notaPlan"></p>
-        <label class="field">
-          <span>Solo la verá</span>
-          <select name="para" id="notaPara"></select>
-        </label>
+        <div class="field">
+          <span>¿Quién más la puede ver?</span>
+          <div class="para-lista" id="notaPara"></div>
+          <p class="muted small" id="notaParaInfo">Tú siempre la verás. Si no marcas a nadie, será solo para ti.</p>
+        </div>
         <label class="field">
           <span>Nota</span>
           <textarea name="texto" rows="4" maxlength="2000" required placeholder="Escribe aquí tu nota…"></textarea>
@@ -286,7 +288,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="config.js?v=7"></script>
-  <script src="app.js?v=7"></script>
+  <script src="config.js?v=8"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

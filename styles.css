@@ -48,9 +48,9 @@ body {
 /* ---------- cabecera ---------- */
 .top {
   position: relative;
+  z-index: 20;
   color: var(--cream);
   background: var(--forest);
-  overflow: hidden;
   padding: 34px 0 64px;
   isolation: isolate;
 }
@@ -497,3 +497,21 @@ select {
   .card__fold { right: 46px; }
 }
 .card:has(.card__fold) .card__titles { padding-right: 66px; }
+
+/* v8 */
+.grid:empty { display: none; }
+.grid:empty + .minis { margin-top: 0; }
+.para-lista { display: flex; flex-wrap: wrap; gap: 8px; }
+.para-op {
+  display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
+  padding: 6px 12px 6px 6px; border-radius: 99px; border: 1.5px solid var(--line); background: #fff;
+  font: 700 14px var(--sans); color: var(--ink); user-select: none;
+}
+.para-op input { position: absolute; opacity: 0; pointer-events: none; }
+.para-op .avatar { width: 24px; height: 24px; font-size: 10.5px; }
+.para-op:has(input:checked) { background: var(--moss); border-color: var(--moss); color: #fff; }
+.para-op:has(input:focus-visible) { box-shadow: 0 0 0 3px rgba(143,169,138,.45); }
+@media (max-width: 640px) {
+  .yo__menu { left: 0; right: auto; min-width: 0; width: min(290px, calc(100vw - 32px)); }
+  .yo__menu button { padding: 13px 14px; font-size: 15px; }
+}
