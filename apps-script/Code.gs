@@ -5,8 +5,8 @@
  */
 const SHEET_ID = '1wCANuHk3XOe82WimgyrtTbhEKKKeaomsKRY_aTmf4h0';
 const HOJA = 'Planes';
-const H_USU = 'Usuarios';      // nombre | codigo_hash | reclamado | anadido_por | creado
-const H_NOT = 'Notas';         // id | plan_id | autor | para | texto | fecha
+const H_USU = 'Usuarios';      // nombre | codigo_hash | reclamado | anadido_por | creado | codigo (visible para el admin)
+const H_NOT = 'Notas';         // id | plan_id | autor | para (uno o varios, uno por línea) | texto | fecha
 const H_VAL = 'Valoraciones';  // plan_id | usuario | puntos | fecha
 const CLAVE = 'TU_CLAVE'; // la real está solo en el proyecto de Apps Script
 const COLS = ['id', 'titulo', 'descripcion', 'links', 'fecha', 'presupuesto', 'total', 'actualizado', 'participantes', 'parking'];
@@ -34,7 +34,7 @@ function responder(p) {
       return salida({
         ok: true,
         planes: leer(hoja),
-        usuarios: usuarios(ss).map(u => ({ nombre: u.nombre, reclamado: !!u.hash })),
+        usuarios: usuarios(ss).map(u => ({ nombre: u.nombre, reclamado: !!(u.hash || u.codigo) })),
         yo: yo,
         sesionInvalida: !!(p.usuario && !yo),
         notas: yo ? notasVisibles(ss, yo) : [],
@@ -79,8 +79,10 @@ function filasDe(sh, ncols) {
 }
 
 /* ---------- usuarios ---------- */
+const limpiaCodigo = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
 function hashCodigo(c) {
-  const limpio = String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const limpio = limpiaCodigo(c);
   const d = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'planes:' + limpio, Utilities.Charset.UTF_8);
   return Utilities.base64EncodeWebSafe(d);
 }
@@ -93,8 +95,8 @@ function generarCodigo() {
 }
 
 function usuarios(ss) {
-  return filasDe(ss.getSheetByName(H_USU), 5)
-    .map((f, i) => ({ fila: i + 2, nombre: f[0].trim(), hash: f[1] }))
+  return filasDe(ss.getSheetByName(H_USU), 6)
+    .map((f, i) => ({ fila: i + 2, nombre: f[0].trim(), hash: f[1], codigo: limpiaCodigo(f[5]) }))
     .filter(u => u.nombre);
 }
 
@@ -106,15 +108,26 @@ function buscarUsuario(ss, nombre) {
 function quienSoy(ss, p) {
   if (!p.usuario || !p.codigo) return null;
   const u = buscarUsuario(ss, p.usuario);
-  return u && u.hash && u.hash === hashCodigo(p.codigo) ? u.nombre : null;
+  if (!u) return null;
+  const limpio = limpiaCodigo(p.codigo);
+  if (!limpio) return null;
+  if (u.codigo && u.codigo === limpio) return u.nombre;          // código visible (o puesto a mano por el admin)
+  if (u.hash && u.hash === hashCodigo(limpio)) {
+    // usuarios anteriores a la columna visible: se guarda su código la primera vez que entran
+    if (!u.codigo) ss.getSheetByName(H_USU).getRange(u.fila, 6).setNumberFormat('@').setValue(limpio);
+    return u.nombre;
+  }
+  return null;
 }
 
 function reclamar(ss, nombre) {
   const u = buscarUsuario(ss, nombre);
   if (!u) return { ok: false, error: 'no_existe' };
-  if (u.hash) return { ok: false, error: 'ocupado' };
+  if (u.hash || u.codigo) return { ok: false, error: 'ocupado' };
   const codigo = generarCodigo();
-  ss.getSheetByName(H_USU).getRange(u.fila, 2, 1, 2).setValues([[hashCodigo(codigo), ahoraTxt()]]);
+  const sh = ss.getSheetByName(H_USU);
+  sh.getRange(u.fila, 2, 1, 2).setValues([[hashCodigo(codigo), ahoraTxt()]]);
+  sh.getRange(u.fila, 6).setNumberFormat('@').setValue(codigo);
   return { ok: true, yo: u.nombre, codigo: codigo };
 }
 
@@ -124,29 +137,36 @@ function anadirUsuario(ss, nombre, yo) {
   if (buscarUsuario(ss, nombre)) return { ok: false, error: 'existe' };
   const sh = ss.getSheetByName(H_USU);
   const fila = sh.getLastRow() + 1;
-  sh.getRange(fila, 1, 1, 5).setNumberFormat('@').setValues([[nombre, '', '', yo, hoyTxt()]]);
+  sh.getRange(fila, 1, 1, 6).setNumberFormat('@').setValues([[nombre, '', '', yo, hoyTxt(), '']]);
   return { ok: true, nombre: nombre };
 }
 
 /* ---------- notas privadas ---------- */
+const listaPara = t => String(t || '').split('\n').map(x => x.trim()).filter(Boolean);
+
 function notasVisibles(ss, yo) {
   const y = yo.toLowerCase();
   return filasDe(ss.getSheetByName(H_NOT), 6)
-    .filter(f => f[0] && (f[2].toLowerCase() === y || f[3].toLowerCase() === y))
-    .map(f => ({ id: f[0], planId: f[1], autor: f[2], para: f[3], texto: f[4], fecha: f[5] }));
+    .filter(f => f[0] && (f[2].toLowerCase() === y || listaPara(f[3]).some(n => n.toLowerCase() === y)))
+    .map(f => ({ id: f[0], planId: f[1], autor: f[2], para: listaPara(f[3]), texto: f[4], fecha: f[5] }));
 }
 
 function guardarNota(ss, hoja, p, yo) {
   const planId = String(p.planId || '');
   const texto = String(p.texto || '').trim().slice(0, 2000);
-  const dest = buscarUsuario(ss, p.para);
+  const pedidos = Array.isArray(p.para) ? p.para : listaPara(p.para);
+  const para = [];
+  for (const n of pedidos) {
+    const u = buscarUsuario(ss, n);
+    if (!u) return { ok: false, error: 'destinatario' };
+    if (u.nombre.toLowerCase() !== yo.toLowerCase() && para.indexOf(u.nombre) < 0) para.push(u.nombre);
+  }
   if (!texto) return { ok: false, error: 'vacio' };
-  if (!dest) return { ok: false, error: 'destinatario' };
   if (!buscarFila(hoja, planId)) return { ok: false, error: 'plan' };
-  const nota = { id: nuevoId(), planId: planId, autor: yo, para: dest.nombre, texto: texto, fecha: ahoraTxt() };
+  const nota = { id: nuevoId(), planId: planId, autor: yo, para: para, texto: texto, fecha: ahoraTxt() };
   const sh = ss.getSheetByName(H_NOT);
   sh.getRange(sh.getLastRow() + 1, 1, 1, 6).setNumberFormat('@')
-    .setValues([[nota.id, nota.planId, nota.autor, nota.para, nota.texto, nota.fecha]]);
+    .setValues([[nota.id, nota.planId, nota.autor, para.join('\n'), nota.texto, nota.fecha]]);
   return { ok: true, nota: nota };
 }
 
