@@ -1,12 +1,16 @@
 /**
  * API de "Planes" sobre Google Sheets.
- * Despliegue: Implementar > Nueva implementación > Aplicación web
+ * Despliegue: Implementar > Gestionar implementaciones > editar > Nueva versión
  *   Ejecutar como: Yo · Quién tiene acceso: Cualquier usuario
  */
 const SHEET_ID = '1wCANuHk3XOe82WimgyrtTbhEKKKeaomsKRY_aTmf4h0';
 const HOJA = 'Planes';
+const H_USU = 'Usuarios';      // nombre | codigo_hash | reclamado | anadido_por | creado
+const H_NOT = 'Notas';         // id | plan_id | autor | para | texto | fecha
+const H_VAL = 'Valoraciones';  // plan_id | usuario | puntos | fecha
 const CLAVE = 'TU_CLAVE'; // la real está solo en el proyecto de Apps Script
 const COLS = ['id', 'titulo', 'descripcion', 'links', 'fecha', 'presupuesto', 'total', 'actualizado', 'participantes', 'parking'];
+const TZ = 'Europe/Madrid';
 
 function doGet(e) {
   return responder(e && e.parameter ? e.parameter : {});
@@ -21,15 +25,36 @@ function doPost(e) {
 function responder(p) {
   try {
     if (String(p.clave || '') !== CLAVE) return salida({ ok: false, error: 'clave' });
-    const hoja = SpreadsheetApp.openById(SHEET_ID).getSheetByName(HOJA);
+    const ss = SpreadsheetApp.openById(SHEET_ID);
+    const hoja = ss.getSheetByName(HOJA);
     const accion = p.action || 'list';
-    if (accion === 'list') return salida({ ok: true, planes: leer(hoja) });
+    const yo = quienSoy(ss, p);
+
+    if (accion === 'list') {
+      return salida({
+        ok: true,
+        planes: leer(hoja),
+        usuarios: usuarios(ss).map(u => ({ nombre: u.nombre, reclamado: !!u.hash })),
+        yo: yo,
+        sesionInvalida: !!(p.usuario && !yo),
+        notas: yo ? notasVisibles(ss, yo) : [],
+        valoraciones: resumenValoraciones(ss, yo)
+      });
+    }
+    if (accion === 'login') {
+      return yo ? salida({ ok: true, yo: yo }) : salida({ ok: false, error: 'codigo' });
+    }
 
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
     try {
       if (accion === 'save') return salida({ ok: true, plan: guardar(hoja, p.plan || {}) });
-      if (accion === 'delete') { borrar(hoja, String(p.id || '')); return salida({ ok: true }); }
+      if (accion === 'delete') { borrar(ss, hoja, String(p.id || '')); return salida({ ok: true }); }
+      if (accion === 'claim') return salida(reclamar(ss, String(p.nombre || '')));
+      if (accion === 'addUser') return yo ? salida(anadirUsuario(ss, String(p.nombre || ''), yo)) : salida({ ok: false, error: 'sesion' });
+      if (accion === 'saveNota') return yo ? salida(guardarNota(ss, hoja, p, yo)) : salida({ ok: false, error: 'sesion' });
+      if (accion === 'deleteNota') return yo ? salida(borrarNota(ss, String(p.id || ''), yo)) : salida({ ok: false, error: 'sesion' });
+      if (accion === 'rate') return yo ? salida(valorar(ss, hoja, String(p.planId || ''), p.puntos, yo)) : salida({ ok: false, error: 'sesion' });
     } finally {
       lock.releaseLock();
     }
@@ -43,12 +68,143 @@ function salida(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-/* ---------- lectura ---------- */
-function leer(hoja) {
-  const n = hoja.getLastRow();
+const ahoraTxt = () => Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
+const hoyTxt = () => Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+const nuevoId = () => Utilities.getUuid().slice(0, 8) + Date.now().toString(36);
+
+function filasDe(sh, ncols) {
+  const n = sh.getLastRow();
   if (n < 2) return [];
-  const filas = hoja.getRange(2, 1, n - 1, COLS.length).getDisplayValues();
-  return filas.filter(f => f[0]).map(filaAPlan);
+  return sh.getRange(2, 1, n - 1, ncols).getDisplayValues();
+}
+
+/* ---------- usuarios ---------- */
+function hashCodigo(c) {
+  const limpio = String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const d = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'planes:' + limpio, Utilities.Charset.UTF_8);
+  return Utilities.base64EncodeWebSafe(d);
+}
+
+function generarCodigo() {
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let c = '';
+  for (let i = 0; i < 8; i++) c += abc[Math.floor(Math.random() * abc.length)];
+  return c;
+}
+
+function usuarios(ss) {
+  return filasDe(ss.getSheetByName(H_USU), 5)
+    .map((f, i) => ({ fila: i + 2, nombre: f[0].trim(), hash: f[1] }))
+    .filter(u => u.nombre);
+}
+
+function buscarUsuario(ss, nombre) {
+  const n = String(nombre || '').trim().toLowerCase();
+  return usuarios(ss).find(u => u.nombre.toLowerCase() === n) || null;
+}
+
+function quienSoy(ss, p) {
+  if (!p.usuario || !p.codigo) return null;
+  const u = buscarUsuario(ss, p.usuario);
+  return u && u.hash && u.hash === hashCodigo(p.codigo) ? u.nombre : null;
+}
+
+function reclamar(ss, nombre) {
+  const u = buscarUsuario(ss, nombre);
+  if (!u) return { ok: false, error: 'no_existe' };
+  if (u.hash) return { ok: false, error: 'ocupado' };
+  const codigo = generarCodigo();
+  ss.getSheetByName(H_USU).getRange(u.fila, 2, 1, 2).setValues([[hashCodigo(codigo), ahoraTxt()]]);
+  return { ok: true, yo: u.nombre, codigo: codigo };
+}
+
+function anadirUsuario(ss, nombre, yo) {
+  nombre = nombre.replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (!nombre) return { ok: false, error: 'vacio' };
+  if (buscarUsuario(ss, nombre)) return { ok: false, error: 'existe' };
+  const sh = ss.getSheetByName(H_USU);
+  const fila = sh.getLastRow() + 1;
+  sh.getRange(fila, 1, 1, 5).setNumberFormat('@').setValues([[nombre, '', '', yo, hoyTxt()]]);
+  return { ok: true, nombre: nombre };
+}
+
+/* ---------- notas privadas ---------- */
+function notasVisibles(ss, yo) {
+  const y = yo.toLowerCase();
+  return filasDe(ss.getSheetByName(H_NOT), 6)
+    .filter(f => f[0] && (f[2].toLowerCase() === y || f[3].toLowerCase() === y))
+    .map(f => ({ id: f[0], planId: f[1], autor: f[2], para: f[3], texto: f[4], fecha: f[5] }));
+}
+
+function guardarNota(ss, hoja, p, yo) {
+  const planId = String(p.planId || '');
+  const texto = String(p.texto || '').trim().slice(0, 2000);
+  const dest = buscarUsuario(ss, p.para);
+  if (!texto) return { ok: false, error: 'vacio' };
+  if (!dest) return { ok: false, error: 'destinatario' };
+  if (!buscarFila(hoja, planId)) return { ok: false, error: 'plan' };
+  const nota = { id: nuevoId(), planId: planId, autor: yo, para: dest.nombre, texto: texto, fecha: ahoraTxt() };
+  const sh = ss.getSheetByName(H_NOT);
+  sh.getRange(sh.getLastRow() + 1, 1, 1, 6).setNumberFormat('@')
+    .setValues([[nota.id, nota.planId, nota.autor, nota.para, nota.texto, nota.fecha]]);
+  return { ok: true, nota: nota };
+}
+
+function borrarNota(ss, id, yo) {
+  const sh = ss.getSheetByName(H_NOT);
+  const filas = filasDe(sh, 6);
+  for (let i = 0; i < filas.length; i++) {
+    if (filas[i][0] === id) {
+      if (filas[i][2].toLowerCase() !== yo.toLowerCase()) return { ok: false, error: 'permiso' };
+      sh.deleteRow(i + 2);
+      return { ok: true };
+    }
+  }
+  return { ok: true };
+}
+
+/* ---------- valoraciones ---------- */
+function resumenValoraciones(ss, yo) {
+  const res = {};
+  const y = yo ? yo.toLowerCase() : null;
+  filasDe(ss.getSheetByName(H_VAL), 4).forEach(f => {
+    const pts = Number(f[2]);
+    if (!f[0] || !(pts >= 1 && pts <= 10)) return;
+    const r = res[f[0]] || (res[f[0]] = { suma: 0, n: 0, mio: null, votantes: [] });
+    r.suma += pts; r.n++;
+    r.votantes.push(f[1]);
+    if (y && f[1].toLowerCase() === y) r.mio = pts;
+  });
+  Object.keys(res).forEach(k => {
+    res[k].media = Math.round(res[k].suma / res[k].n * 10) / 10;
+    delete res[k].suma;
+  });
+  return res;
+}
+
+function valorar(ss, hoja, planId, puntos, yo) {
+  const pts = Math.round(Number(puntos));
+  if (!(pts >= 1 && pts <= 10)) return { ok: false, error: 'puntos' };
+  const fila = buscarFila(hoja, planId);
+  if (!fila) return { ok: false, error: 'plan' };
+  const fecha = hoja.getRange(fila, 5).getDisplayValue();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha >= hoyTxt()) return { ok: false, error: 'no_pasado' };
+  const sh = ss.getSheetByName(H_VAL);
+  const filas = filasDe(sh, 4);
+  const y = yo.toLowerCase();
+  let destino = 0;
+  for (let i = 0; i < filas.length; i++) {
+    if (filas[i][0] === planId && filas[i][1].toLowerCase() === y) { destino = i + 2; break; }
+  }
+  if (!destino) destino = sh.getLastRow() + 1;
+  sh.getRange(destino, 1, 1, 2).setNumberFormat('@');
+  sh.getRange(destino, 1, 1, 4).setValues([[planId, yo, pts, ahoraTxt()]]);
+  return { ok: true, resumen: resumenValoraciones(ss, yo)[planId] || null };
+}
+
+/* ---------- planes: lectura ---------- */
+function leer(hoja) {
+  return filasDe(hoja, COLS.length).filter(f => f[0]).map(filaAPlan);
 }
 
 function filaAPlan(f) {
@@ -84,13 +240,12 @@ function presupuestoATexto(arr) {
     .join('\n');
 }
 
-/* ---------- escritura ---------- */
+/* ---------- planes: escritura ---------- */
 function guardar(hoja, plan) {
-  const id = plan.id ? String(plan.id) : Utilities.getUuid().slice(0, 8) + Date.now().toString(36);
+  const id = plan.id ? String(plan.id) : nuevoId();
   const presupuesto = (plan.presupuesto || []).filter(x => x && String(x.concepto || '').trim());
   const total = presupuesto.reduce((s, x) => s + (Number(x.importe) || 0), 0);
   const fecha = /^\d{4}-\d{2}-\d{2}$/.test(plan.fecha || '') ? plan.fecha : '';
-  const ahora = Utilities.formatDate(new Date(), 'Europe/Madrid', 'yyyy-MM-dd HH:mm');
   const fila = [
     id,
     String(plan.titulo || '').trim(),
@@ -99,7 +254,7 @@ function guardar(hoja, plan) {
     fecha,
     presupuestoATexto(presupuesto),
     presupuesto.length ? total : '',
-    ahora,
+    ahoraTxt(),
     (plan.participantes || []).map(s => String(s).replace(/\n/g, ' ').trim()).filter(Boolean).join('\n'),
     String(plan.parking || '').replace(/\n/g, ' ').trim()
   ];
@@ -113,9 +268,15 @@ function guardar(hoja, plan) {
   return filaAPlan(hoja.getRange(destino, 1, 1, COLS.length).getDisplayValues()[0]);
 }
 
-function borrar(hoja, id) {
+function borrar(ss, hoja, id) {
   const r = buscarFila(hoja, id);
   if (r) hoja.deleteRow(r);
+  // limpia notas y valoraciones del plan borrado
+  [[H_NOT, 1, 6], [H_VAL, 0, 4]].forEach(([nombre, col, ncols]) => {
+    const sh = ss.getSheetByName(nombre);
+    const filas = filasDe(sh, ncols);
+    for (let i = filas.length - 1; i >= 0; i--) if (filas[i][col] === id) sh.deleteRow(i + 2);
+  });
 }
 
 function buscarFila(hoja, id) {
