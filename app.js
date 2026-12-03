@@ -355,13 +355,30 @@
     const d = parseFecha(p.fecha);
     const dias = d ? diasHasta(d) : null;
     const pronto = dias !== null && dias >= 0 && dias <= 7;
-    return `<button type="button" class="mini ${!d ? 'mini--sinfecha' : ''} ${pronto ? 'mini--pronto' : ''}" data-desplegar="${esc(p.id)}" data-id="${esc(p.id)}">
+    const gente = p.participantes || [];
+    const MAXAV = 4;
+    const avatares = gente.length
+      ? `<span class="mini__gente" title="${esc(gente.join(', '))}">${gente.slice(0, MAXAV).map(n =>
+          `<span class="avatar" style="--h:${hue(n)}">${esc(iniciales(n))}</span>`).join('')}${gente.length > MAXAV ? `<span class="mini__mas">+${gente.length - MAXAV}</span>` : ''}</span>`
+      : '';
+    const nNotas = yo ? notas.filter(n => n.planId === p.id).length : 0;
+    const v = d && dias < 0 ? valoraciones[p.id] : null;
+    const park = String(p.parking || '').trim();
+    return `<div class="mini ${!d ? 'mini--sinfecha' : ''} ${pronto ? 'mini--pronto' : ''}" role="button" tabindex="0" data-desplegar="${esc(p.id)}" data-id="${esc(p.id)}" aria-label="Desplegar ${esc(p.titulo || 'plan')}">
         ${d ? `<span class="mini__fecha"><b>${d.getDate()}</b>${esc(d.toLocaleDateString('es-ES', { month: 'short' }).replace('.', ''))}</span>`
             : `<span class="mini__fecha mini__fecha--none"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></span>`}
-        <span class="mini__txt"><span class="mini__titulo">${p.titulo ? esc(p.titulo) : 'Plan sin título'}</span>
-          <span class="mini__when">${d ? cuando(dias) : 'Cuando surja'}${(p.participantes || []).length ? ' · ' + p.participantes.length + ' ' + (p.participantes.length === 1 ? 'persona' : 'personas') : ''}</span></span>
+        <span class="mini__txt">
+          <span class="mini__titulo">${p.titulo ? esc(p.titulo) : 'Plan sin título'}</span>
+          <span class="mini__meta">
+            <span class="mini__when">${d ? cuando(dias) : 'Cuando surja'}</span>
+            ${v ? `<span class="mini__stars" title="${v.n} ${v.n === 1 ? 'voto' : 'votos'}">★ ${String(v.media).replace('.', ',')}</span>` : ''}
+            ${nNotas ? `<span class="mini__notas" title="${nNotas} ${nNotas === 1 ? 'nota privada' : 'notas privadas'}">🔒 ${nNotas}</span>` : ''}
+            ${avatares}
+          </span>
+        </span>
+        ${park ? `<a class="mini__park" href="${esc(urlMapa(park))}" target="_blank" rel="noopener noreferrer" title="Abrir el parking en el mapa" aria-label="Abrir el parking en el mapa">P</a>` : ''}
         <svg class="mini__chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-      </button>`;
+      </div>`;
   }
 
   function pintarSeccion(lista, gridSel, minisSel) {
@@ -436,10 +453,16 @@
     }
     const ir = e.target.closest('[data-ir]');
     if (ir) { irA(ir.dataset.ir); return; }
+    if (e.target.closest('.mini__park')) return; // el parking abre el mapa sin desplegar
     const des = e.target.closest('[data-desplegar]');
     if (des) { desplegados.add(des.dataset.desplegar); render(); irA(des.dataset.desplegar, true); return; }
     const pleg = e.target.closest('[data-plegar]');
     if (pleg) { desplegados.delete(pleg.dataset.plegar); render(); return; }
+  });
+
+  document.addEventListener('keydown', e => {
+    const m = e.target.closest && e.target.closest('.mini[data-desplegar]');
+    if (m && e.target === m && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); m.click(); }
   });
 
   function irA(id, sinScrollSiVisible) {

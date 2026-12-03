@@ -515,3 +515,26 @@ select {
   .yo__menu { left: 0; right: auto; min-width: 0; width: min(290px, calc(100vw - 32px)); }
   .yo__menu button { padding: 13px 14px; font-size: 15px; }
 }
+
+/* v9 · fila plegada con extras */
+.mini__meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; margin-top: 2px; }
+.mini__when { white-space: nowrap; }
+.mini__gente { display: inline-flex; align-items: center; padding-left: 4px; }
+.mini__gente .avatar {
+  width: 20px; height: 20px; font-size: 9px; margin-left: -4px;
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.mini__mas { margin-left: 4px; font: 700 11px var(--sans); color: var(--muted); }
+.mini__notas {
+  font: 700 11.5px var(--sans); color: #8a6a1f; background: #fbf3dc; border: 1px solid #ecdcae;
+  padding: 0 7px; border-radius: 99px; line-height: 18px; white-space: nowrap;
+}
+.mini__stars { font: 700 13px var(--serif); color: #b7791f; white-space: nowrap; }
+.mini__park {
+  flex: none; width: 34px; height: 34px; border-radius: 9px;
+  display: grid; place-items: center; text-decoration: none;
+  background: var(--river); color: #fff; font: 800 17px var(--sans);
+  box-shadow: 0 3px 8px -4px rgba(47,85,96,.7); transition: transform .12s, background .12s;
+}
+.mini__park:hover { background: #4d7581; transform: scale(1.06); }
+.mini:focus-visible { outline: 3px solid rgba(143,169,138,.6); outline-offset: 2px; }
