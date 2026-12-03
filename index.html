@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Nunito+Sans:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=12">
+  <link rel="stylesheet" href="styles.css?v=13">
 </head>
 <body>
   <div class="paper"></div>
@@ -28,6 +28,13 @@
         </div>
       </div>
       <div class="top__actions">
+        <div class="avisos" id="avisos" hidden>
+          <button type="button" class="avisos__btn" id="btnAvisos" aria-haspopup="true" aria-expanded="false" aria-label="Notas sin leer">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+            <span class="avisos__n" id="avisosN"></span>
+          </button>
+          <div class="avisos__menu" id="menuAvisos" hidden></div>
+        </div>
         <div class="yo" id="yo" hidden>
           <button type="button" class="yo__btn" id="btnYo" aria-haspopup="true" aria-expanded="false">
             <span class="avatar" id="yoAvatar"></span><span id="yoNombre"></span>
@@ -288,7 +295,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="config.js?v=12"></script>
-  <script src="app.js?v=12"></script>
+  <script src="config.js?v=13"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>

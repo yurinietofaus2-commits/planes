@@ -174,8 +174,8 @@
           const meta = enviada
             ? (para.length ? `Tú y ${esc(para.join(', '))}` : 'Solo para ti')
             : `De ${esc(n.autor)} · ${otros.length ? 'para ti, ' + esc(otros.join(', ')) : 'solo para ti'}`;
-          return `<div class="nota ${enviada ? 'nota--enviada' : 'nota--recibida'}">
-              <span class="nota__meta">🔒 ${meta}</span>
+          return `<div class="nota ${enviada ? 'nota--enviada' : 'nota--recibida'} ${noLeida(n) ? 'nota--nueva' : ''}">
+              <span class="nota__meta">🔒 ${meta}${noLeida(n) ? ' <b class="nota__nueva">Nueva</b>' : ''}</span>
               <p>${esc(n.texto)}</p>
               ${enviada ? `<button type="button" class="nota__x" data-borrar-nota="${esc(n.id)}" aria-label="Borrar nota">×</button>` : ''}
             </div>`;
@@ -352,6 +352,7 @@
     if (!e.target.closest('.cal')) cerrarMenusCal();
   });
 
+  const noLeida = n => n.leida === false;
   const estabaApuntado = p => !!yo && (p.participantes || []).some(n => n.toLowerCase() === yo.toLowerCase());
 
   function mini(p) {
@@ -365,6 +366,7 @@
           `<span class="avatar" style="--h:${hue(n)}">${esc(iniciales(n))}</span>`).join('')}${gente.length > MAXAV ? `<span class="mini__mas">+${gente.length - MAXAV}</span>` : ''}</span>`
       : '';
     const nNotas = yo ? notas.filter(n => n.planId === p.id).length : 0;
+    const nNuevas = yo ? notas.filter(n => n.planId === p.id && noLeida(n)).length : 0;
     const v = d && dias < 0 ? valoraciones[p.id] : null;
     const park = String(p.parking || '').trim();
     return `<div class="mini ${!d ? 'mini--sinfecha' : ''} ${pronto ? 'mini--pronto' : ''}" role="button" tabindex="0" data-desplegar="${esc(p.id)}" data-id="${esc(p.id)}" aria-label="Desplegar ${esc(p.titulo || 'plan')}">
@@ -377,7 +379,7 @@
               ? `<span class="mini__desc" title="${esc(String(p.descripcion))}">${esc(String(p.descripcion || '').replace(/\s+/g, ' ').trim())}</span>`
               : `<span class="mini__when">${d ? cuando(dias) : 'Cuando surja'}</span>`}
             ${v ? `<span class="mini__stars" title="${v.n} ${v.n === 1 ? 'voto' : 'votos'}">★ ${String(v.media).replace('.', ',')}</span>` : ''}
-            ${nNotas ? `<span class="mini__notas" title="${nNotas} ${nNotas === 1 ? 'nota privada' : 'notas privadas'}">🔒 ${nNotas}</span>` : ''}
+            ${nNotas ? `<span class="mini__notas ${nNuevas ? 'mini__notas--nueva' : ''}" title="${nNotas} ${nNotas === 1 ? 'nota privada' : 'notas privadas'}${nNuevas ? ', ' + nNuevas + ' sin leer' : ''}">🔒 ${nNotas}</span>` : ''}
             ${avatares}
           </span>
         </span>
@@ -413,7 +415,76 @@
     $('#empty').hidden = planes.length > 0;
     pintarCalendario();
     pintarYo();
+    pintarAvisos();
+    marcarVisibles();
   }
+
+  /* ---------- avisos de notas sin leer ---------- */
+  function pintarAvisos() {
+    const pend = yo ? notas.filter(noLeida) : [];
+    $('#avisos').hidden = !pend.length;
+    if (!pend.length) { $('#menuAvisos').hidden = true; return; }
+    $('#avisosN').textContent = pend.length > 9 ? '9+' : pend.length;
+    $('#btnAvisos').setAttribute('aria-label', pend.length + (pend.length === 1 ? ' nota sin leer' : ' notas sin leer'));
+    $('#menuAvisos').innerHTML = `<p class="avisos__t">${pend.length === 1 ? 'Tienes 1 nota sin leer' : 'Tienes ' + pend.length + ' notas sin leer'}</p>`
+      + pend.map(n => {
+        const p = planes.find(x => x.id === n.planId);
+        return `<button type="button" class="aviso" data-aviso="${esc(n.id)}">
+            <span class="avatar" style="--h:${hue(n.autor)}">${esc(iniciales(n.autor))}</span>
+            <span class="aviso__txt"><b>${esc(p ? (p.titulo || 'Plan sin título') : 'Plan')}</b>
+              <span>De ${esc(n.autor)}: ${esc(n.texto)}</span></span>
+          </button>`;
+      }).join('')
+      + `<button type="button" class="avisos__todas" id="avisosTodas">Marcar todas como leídas</button>`;
+  }
+
+  async function marcarLeidas(ids) {
+    ids = ids.filter(id => { const n = notas.find(x => x.id === id); return n && noLeida(n); });
+    if (!ids.length) return;
+    notas.forEach(n => { if (ids.includes(n.id)) n.leida = true; });
+    guardarCache();
+    pintarAvisos();
+    try { await apiPost({ action: 'markRead', ids }); } catch (e) { /* se reintentará al volver a verla */ }
+  }
+
+  // una nota cuenta como leída cuando su tarjeta está desplegada en pantalla
+  function marcarVisibles() {
+    if (!yo) return;
+    const ids = notas.filter(n => noLeida(n) && document.querySelector(`.card[data-id="${CSS.escape(n.planId)}"]`)).map(n => n.id);
+    if (ids.length) marcarLeidas(ids);
+  }
+
+  $('#btnAvisos').addEventListener('click', e => {
+    e.stopPropagation();
+    const m = $('#menuAvisos');
+    m.hidden = !m.hidden;
+    $('#btnAvisos').setAttribute('aria-expanded', String(!m.hidden));
+  });
+  $('#menuAvisos').addEventListener('click', e => {
+    e.stopPropagation();
+    if (e.target.closest('#avisosTodas')) {
+      $('#menuAvisos').hidden = true;
+      marcarLeidas(notas.filter(noLeida).map(n => n.id)).then(render);
+      return;
+    }
+    const a = e.target.closest('[data-aviso]');
+    if (!a) return;
+    const n = notas.find(x => x.id === a.dataset.aviso);
+    $('#menuAvisos').hidden = true;
+    if (!n) return;
+    desplegados.add(n.planId);
+    render();
+    irA(n.planId);
+  });
+  document.addEventListener('click', e => {
+    if (!$('#menuAvisos').hidden && !e.target.closest('#avisos')) { $('#menuAvisos').hidden = true; $('#btnAvisos').setAttribute('aria-expanded', 'false'); }
+  });
+
+  // al volver a la pestaña, recarga para ver notas nuevas
+  let ultimaCarga = Date.now();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && yo && Date.now() - ultimaCarga > 60000 && !document.querySelector('dialog[open]')) cargar();
+  });
 
   /* ---------- calendario mensual ---------- */
   const isoDia = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -532,6 +603,7 @@
       }
       if (r.sesionInvalida) store.del(LS_YO);
       aplicarDatos(r);
+      ultimaCarga = Date.now();
       guardarCache();
       status('');
       render();
