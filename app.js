@@ -373,7 +373,9 @@
         <span class="mini__txt">
           <span class="mini__titulo">${p.titulo ? esc(p.titulo) : 'Plan sin título'}</span>
           <span class="mini__meta">
-            <span class="mini__when">${d ? cuando(dias) : 'Cuando surja'}</span>
+            ${!d && String(p.descripcion || '').replace(/\s+/g, ' ').trim()
+              ? `<span class="mini__desc" title="${esc(String(p.descripcion))}">${esc(String(p.descripcion || '').replace(/\s+/g, ' ').trim())}</span>`
+              : `<span class="mini__when">${d ? cuando(dias) : 'Cuando surja'}</span>`}
             ${v ? `<span class="mini__stars" title="${v.n} ${v.n === 1 ? 'voto' : 'votos'}">★ ${String(v.media).replace('.', ',')}</span>` : ''}
             ${nNotas ? `<span class="mini__notas" title="${nNotas} ${nNotas === 1 ? 'nota privada' : 'notas privadas'}">🔒 ${nNotas}</span>` : ''}
             ${avatares}
