@@ -538,3 +538,14 @@ select {
 }
 .mini__park:hover { background: #4d7581; transform: scale(1.06); }
 .mini:focus-visible { outline: 3px solid rgba(143,169,138,.6); outline-offset: 2px; }
+
+/* v10 · votar desde la fila plegada */
+.mini__vota {
+  flex: none; height: 34px; padding: 0 12px; border-radius: 9px; border: 0; cursor: pointer;
+  background: #e0a02e; color: #fff; font: 800 13px var(--sans); letter-spacing: .06em;
+  box-shadow: 0 3px 8px -4px rgba(160,110,20,.8); transition: transform .12s, background .12s;
+}
+.mini__vota:hover { background: #c98b1d; transform: scale(1.05); }
+.mini__vota--hecho { background: #fbf3dc; color: #b7791f; border: 1.5px solid #ecdcae; box-shadow: none; letter-spacing: 0; font-size: 14px; }
+@keyframes ratingflash { 0%,100% { background: transparent; } 30% { background: #fbf0d4; } }
+.rating--flash { animation: ratingflash 1.8s ease 1; border-radius: 10px; }

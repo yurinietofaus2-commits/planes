@@ -189,7 +189,8 @@
            <div class="rating__media">${v
              ? `<span class="rating__num">★ ${String(v.media).replace('.', ',')}</span><span class="muted">/ 10 · ${v.n} ${v.n === 1 ? 'voto' : 'votos'}</span>`
              : `<span class="muted">Sin valorar todavía</span>`}</div>
-           ${yo ? `<div class="rating__mio">
+           ${yo && !estabaApuntado(p) ? `<span class="muted small">Solo votan quienes estuvieron apuntados.</span>` : ''}
+           ${estabaApuntado(p) ? `<div class="rating__mio">
              <span class="muted">${v && v.mio ? 'Tu voto' : 'Valóralo'}</span>
              <div class="stars" data-rate="${esc(p.id)}" style="--mio:${v && v.mio ? v.mio : 0}">
                ${Array.from({ length: 10 }, (_, i) => `<button type="button" data-pts="${i + 1}" class="${v && v.mio > i ? 'on' : ''}" aria-label="${i + 1} de 10">★</button>`).join('')}
@@ -351,6 +352,8 @@
     if (!e.target.closest('.cal')) cerrarMenusCal();
   });
 
+  const estabaApuntado = p => !!yo && (p.participantes || []).some(n => n.toLowerCase() === yo.toLowerCase());
+
   function mini(p) {
     const d = parseFecha(p.fecha);
     const dias = d ? diasHasta(d) : null;
@@ -376,7 +379,11 @@
             ${avatares}
           </span>
         </span>
-        ${park ? `<a class="mini__park" href="${esc(urlMapa(park))}" target="_blank" rel="noopener noreferrer" title="Abrir el parking en el mapa" aria-label="Abrir el parking en el mapa">P</a>` : ''}
+        ${d && dias < 0
+          ? (estabaApuntado(p)
+              ? `<button type="button" class="mini__vota ${v && v.mio ? 'mini__vota--hecho' : ''}" data-vota="${esc(p.id)}">${v && v.mio ? '★ ' + v.mio : 'VOTA'}</button>`
+              : '')
+          : (park ? `<a class="mini__park" href="${esc(urlMapa(park))}" target="_blank" rel="noopener noreferrer" title="Abrir el parking en el mapa" aria-label="Abrir el parking en el mapa">P</a>` : '')}
         <svg class="mini__chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
       </div>`;
   }
@@ -454,6 +461,14 @@
     const ir = e.target.closest('[data-ir]');
     if (ir) { irA(ir.dataset.ir); return; }
     if (e.target.closest('.mini__park')) return; // el parking abre el mapa sin desplegar
+    const vota = e.target.closest('[data-vota]');
+    if (vota) {
+      const id = vota.dataset.vota;
+      desplegados.add(id); render(); irA(id);
+      const est = document.querySelector(`.card[data-id="${CSS.escape(id)}"] .rating`);
+      if (est) { est.classList.remove('rating--flash'); void est.offsetWidth; est.classList.add('rating--flash'); }
+      return;
+    }
     const des = e.target.closest('[data-desplegar]');
     if (des) { desplegados.add(des.dataset.desplegar); render(); irA(des.dataset.desplegar, true); return; }
     const pleg = e.target.closest('[data-plegar]');
@@ -963,7 +978,9 @@
       guardarCache(); render();
       toast('Has puntuado con ' + puntos + ' / 10');
     } catch (err) {
-      toast(err.message === 'no_pasado' ? 'Solo se pueden valorar planes ya vividos' : 'No se pudo guardar tu voto', true);
+      toast(err.message === 'no_pasado' ? 'Solo se pueden valorar planes ya vividos'
+        : err.message === 'no_apuntado' ? 'Solo pueden votar quienes estuvieron apuntados'
+        : 'No se pudo guardar tu voto', true);
     }
   });
   document.addEventListener('mouseover', e => {
