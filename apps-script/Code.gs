@@ -6,7 +6,7 @@
 const SHEET_ID = '1wCANuHk3XOe82WimgyrtTbhEKKKeaomsKRY_aTmf4h0';
 const HOJA = 'Planes';
 const H_USU = 'Usuarios';      // nombre | codigo_hash | reclamado | anadido_por | creado | codigo (visible para el admin)
-const H_NOT = 'Notas';         // id | plan_id | autor | para (uno o varios, uno por línea) | texto | fecha
+const H_NOT = 'Notas';         // id | plan_id | autor | para (uno o varios, uno por línea) | texto | fecha | leida_por
 const H_VAL = 'Valoraciones';  // plan_id | usuario | puntos | fecha
 const CLAVE = 'TU_CLAVE'; // la real está solo en el proyecto de Apps Script
 const COLS = ['id', 'titulo', 'descripcion', 'links', 'fecha', 'presupuesto', 'total', 'actualizado', 'participantes', 'parking'];
@@ -53,6 +53,7 @@ function responder(p) {
       if (accion === 'claim') return salida(reclamar(ss, String(p.nombre || '')));
       if (accion === 'addUser') return yo ? salida(anadirUsuario(ss, String(p.nombre || ''), yo)) : salida({ ok: false, error: 'sesion' });
       if (accion === 'saveNota') return yo ? salida(guardarNota(ss, hoja, p, yo)) : salida({ ok: false, error: 'sesion' });
+      if (accion === 'markRead') return yo ? salida(marcarLeidas(ss, p.ids, yo)) : salida({ ok: false, error: 'sesion' });
       if (accion === 'deleteNota') return yo ? salida(borrarNota(ss, String(p.id || ''), yo)) : salida({ ok: false, error: 'sesion' });
       if (accion === 'rate') return yo ? salida(valorar(ss, hoja, String(p.planId || ''), p.puntos, yo)) : salida({ ok: false, error: 'sesion' });
     } finally {
@@ -146,9 +147,30 @@ const listaPara = t => String(t || '').split('\n').map(x => x.trim()).filter(Boo
 
 function notasVisibles(ss, yo) {
   const y = yo.toLowerCase();
-  return filasDe(ss.getSheetByName(H_NOT), 6)
+  return filasDe(ss.getSheetByName(H_NOT), 7)
     .filter(f => f[0] && (f[2].toLowerCase() === y || listaPara(f[3]).some(n => n.toLowerCase() === y)))
-    .map(f => ({ id: f[0], planId: f[1], autor: f[2], para: listaPara(f[3]), texto: f[4], fecha: f[5] }));
+    .map(f => ({
+      id: f[0], planId: f[1], autor: f[2], para: listaPara(f[3]), texto: f[4], fecha: f[5],
+      leida: f[2].toLowerCase() === y || listaPara(f[6]).some(n => n.toLowerCase() === y)
+    }));
+}
+
+function marcarLeidas(ss, ids, yo) {
+  const quiero = new Set((Array.isArray(ids) ? ids : [ids]).map(String));
+  const y = yo.toLowerCase();
+  const sh = ss.getSheetByName(H_NOT);
+  const filas = filasDe(sh, 7);
+  let n = 0;
+  filas.forEach((f, i) => {
+    if (!quiero.has(f[0])) return;
+    if (!listaPara(f[3]).some(x => x.toLowerCase() === y)) return;   // solo destinatarios
+    const leidas = listaPara(f[6]);
+    if (leidas.some(x => x.toLowerCase() === y)) return;
+    leidas.push(yo);
+    sh.getRange(i + 2, 7).setNumberFormat('@').setValue(leidas.join('\n'));
+    n++;
+  });
+  return { ok: true, marcadas: n };
 }
 
 function guardarNota(ss, hoja, p, yo) {
@@ -167,6 +189,7 @@ function guardarNota(ss, hoja, p, yo) {
   const sh = ss.getSheetByName(H_NOT);
   sh.getRange(sh.getLastRow() + 1, 1, 1, 6).setNumberFormat('@')
     .setValues([[nota.id, nota.planId, nota.autor, para.join('\n'), nota.texto, nota.fecha]]);
+  nota.leida = true;
   return { ok: true, nota: nota };
 }
 
