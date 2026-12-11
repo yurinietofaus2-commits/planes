@@ -8,6 +8,7 @@ const HOJA = 'Planes';
 const H_USU = 'Usuarios';      // nombre | codigo_hash | reclamado | anadido_por | creado | codigo (visible para el admin)
 const H_NOT = 'Notas';         // id | plan_id | autor | para (uno o varios, uno por línea) | texto | fecha | leida_por
 const H_VAL = 'Valoraciones';  // plan_id | usuario | puntos | fecha
+const H_AVI = 'Avisos';        // id | plan_id | quien | para (uno por línea) | fecha | leido_por
 const CLAVE = 'TU_CLAVE'; // la real está solo en el proyecto de Apps Script
 const COLS = ['id', 'titulo', 'descripcion', 'links', 'fecha', 'presupuesto', 'total', 'actualizado', 'participantes', 'parking'];
 const TZ = 'Europe/Madrid';
@@ -38,7 +39,8 @@ function responder(p) {
         yo: yo,
         sesionInvalida: !!(p.usuario && !yo),
         notas: yo ? notasVisibles(ss, yo) : [],
-        valoraciones: resumenValoraciones(ss, yo)
+        valoraciones: resumenValoraciones(ss, yo),
+        avisos: yo ? avisosPendientes(ss, yo) : []
       });
     }
     if (accion === 'login') {
@@ -55,6 +57,7 @@ function responder(p) {
       if (accion === 'saveNota') return yo ? salida(guardarNota(ss, hoja, p, yo)) : salida({ ok: false, error: 'sesion' });
       if (accion === 'markRead') return yo ? salida(marcarLeidas(ss, p.ids, yo)) : salida({ ok: false, error: 'sesion' });
       if (accion === 'deleteNota') return yo ? salida(borrarNota(ss, String(p.id || ''), yo)) : salida({ ok: false, error: 'sesion' });
+      if (accion === 'join' || accion === 'leave') return yo ? salida(apuntar(ss, hoja, String(p.planId || ''), yo, accion === 'join')) : salida({ ok: false, error: 'sesion' });
       if (accion === 'rate') return yo ? salida(valorar(ss, hoja, String(p.planId || ''), p.puntos, yo)) : salida({ ok: false, error: 'sesion' });
     } finally {
       lock.releaseLock();
@@ -155,22 +158,71 @@ function notasVisibles(ss, yo) {
     }));
 }
 
+// marca como leídas notas y avisos (los ids son únicos entre ambas hojas)
 function marcarLeidas(ss, ids, yo) {
   const quiero = new Set((Array.isArray(ids) ? ids : [ids]).map(String));
   const y = yo.toLowerCase();
-  const sh = ss.getSheetByName(H_NOT);
-  const filas = filasDe(sh, 7);
   let n = 0;
-  filas.forEach((f, i) => {
-    if (!quiero.has(f[0])) return;
-    if (!listaPara(f[3]).some(x => x.toLowerCase() === y)) return;   // solo destinatarios
-    const leidas = listaPara(f[6]);
-    if (leidas.some(x => x.toLowerCase() === y)) return;
-    leidas.push(yo);
-    sh.getRange(i + 2, 7).setNumberFormat('@').setValue(leidas.join('\n'));
-    n++;
+  [[ss.getSheetByName(H_NOT), 3, 7], [hojaAvisos(ss), 3, 6]].forEach(([sh, colPara, colLeida]) => {
+    filasDe(sh, colLeida).forEach((f, i) => {
+      if (!quiero.has(f[0])) return;
+      if (!listaPara(f[colPara]).some(x => x.toLowerCase() === y)) return;   // solo destinatarios
+      const leidas = listaPara(f[colLeida - 1]);
+      if (leidas.some(x => x.toLowerCase() === y)) return;
+      leidas.push(yo);
+      sh.getRange(i + 2, colLeida).setNumberFormat('@').setValue(leidas.join('\n'));
+      n++;
+    });
   });
   return { ok: true, marcadas: n };
+}
+
+/* ---------- apuntarse ---------- */
+function hojaAvisos(ss) {
+  let sh = ss.getSheetByName(H_AVI);
+  if (!sh) {
+    sh = ss.insertSheet(H_AVI);
+    sh.getRange(1, 1, 1, 6).setValues([['id', 'plan_id', 'quien', 'para', 'fecha', 'leido_por']]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function avisosPendientes(ss, yo) {
+  const y = yo.toLowerCase();
+  return filasDe(hojaAvisos(ss), 6)
+    .filter(f => f[0] && listaPara(f[3]).some(n => n.toLowerCase() === y) && !listaPara(f[5]).some(n => n.toLowerCase() === y))
+    .map(f => ({ id: f[0], tipo: 'apunte', planId: f[1], quien: f[2], fecha: f[4], leida: false }));
+}
+
+// añade o quita SOLO al usuario identificado de los participantes; no toca el resto del plan
+function apuntar(ss, hoja, planId, yo, voy) {
+  const fila = buscarFila(hoja, planId);
+  if (!fila) return { ok: false, error: 'plan' };
+  const fecha = hoja.getRange(fila, 5).getDisplayValue();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(fecha) && fecha < hoyTxt()) return { ok: false, error: 'pasado' };
+  const celda = hoja.getRange(fila, 9);
+  const lista = listaPara(celda.getDisplayValue());
+  const y = yo.toLowerCase();
+  const esta = lista.some(n => n.toLowerCase() === y);
+  const avisos = hojaAvisos(ss);
+  if (voy && !esta) {
+    const otros = lista.filter(n => n.toLowerCase() !== y);
+    lista.push(yo);
+    celda.setNumberFormat('@').setValue(lista.join('\n'));
+    if (otros.length) {
+      avisos.getRange(avisos.getLastRow() + 1, 1, 1, 6).setNumberFormat('@')
+        .setValues([[nuevoId(), planId, yo, otros.join('\n'), ahoraTxt(), '']]);
+    }
+  } else if (!voy && esta) {
+    celda.setNumberFormat('@').setValue(lista.filter(n => n.toLowerCase() !== y).join('\n'));
+    // si se desapunta, retira sus avisos de ese plan
+    const filas = filasDe(avisos, 3);
+    for (let i = filas.length - 1; i >= 0; i--) {
+      if (filas[i][1] === planId && filas[i][2].toLowerCase() === y) avisos.deleteRow(i + 2);
+    }
+  }
+  return { ok: true, plan: filaAPlan(hoja.getRange(fila, 1, 1, COLS.length).getDisplayValues()[0]) };
 }
 
 function guardarNota(ss, hoja, p, yo) {
@@ -317,8 +369,8 @@ function borrar(ss, hoja, id) {
   const r = buscarFila(hoja, id);
   if (r) hoja.deleteRow(r);
   // limpia notas y valoraciones del plan borrado
-  [[H_NOT, 1, 6], [H_VAL, 0, 4]].forEach(([nombre, col, ncols]) => {
-    const sh = ss.getSheetByName(nombre);
+  [[H_NOT, 1, 6], [H_VAL, 0, 4], [H_AVI, 1, 6]].forEach(([nombre, col, ncols]) => {
+    const sh = nombre === H_AVI ? hojaAvisos(ss) : ss.getSheetByName(nombre);
     const filas = filasDe(sh, ncols);
     for (let i = filas.length - 1; i >= 0; i--) if (filas[i][col] === id) sh.deleteRow(i + 2);
   });
