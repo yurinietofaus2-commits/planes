@@ -8,6 +8,7 @@ const HOJA = 'Planes';
 const H_USU = 'Usuarios';      // nombre | codigo_hash | reclamado | anadido_por | creado | codigo (visible para el admin)
 const H_NOT = 'Notas';         // id | plan_id | autor | para (uno o varios, uno por línea) | texto | fecha | leida_por
 const H_VAL = 'Valoraciones';  // plan_id | usuario | puntos | fecha
+const H_REG = 'Registro';      // fecha | usuario | accion | plan_id | plan | detalle
 const H_AVI = 'Avisos';        // id | plan_id | quien | para (uno por línea) | fecha | leido_por
 const CLAVE = 'TU_CLAVE'; // la real está solo en el proyecto de Apps Script
 const COLS = ['id', 'titulo', 'descripcion', 'links', 'fecha', 'presupuesto', 'total', 'actualizado', 'participantes', 'parking', 'fecha_fin'];
@@ -50,8 +51,9 @@ function responder(p) {
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
     try {
-      if (accion === 'save') return salida({ ok: true, plan: guardar(hoja, p.plan || {}) });
-      if (accion === 'delete') { borrar(ss, hoja, String(p.id || '')); return salida({ ok: true }); }
+      if (accion === 'save') return salida({ ok: true, plan: guardar(hoja, p.plan || {}, ss, yo) });
+      if (accion === 'delete') { borrar(ss, hoja, String(p.id || ''), yo); return salida({ ok: true }); }
+      if (accion === 'view') return salida(registrarVistas(ss, hoja, p.ids, yo));
       if (accion === 'claim') return salida(reclamar(ss, String(p.nombre || '')));
       if (accion === 'addUser') return yo ? salida(anadirUsuario(ss, String(p.nombre || ''), yo)) : salida({ ok: false, error: 'sesion' });
       if (accion === 'saveNota') return yo ? salida(guardarNota(ss, hoja, p, yo)) : salida({ ok: false, error: 'sesion' });
@@ -345,8 +347,10 @@ function presupuestoATexto(arr) {
 }
 
 /* ---------- planes: escritura ---------- */
-function guardar(hoja, plan) {
+function guardar(hoja, plan, ss, yo) {
   const id = plan.id ? String(plan.id) : nuevoId();
+  const filaPrev = plan.id ? buscarFila(hoja, id) : 0;
+  const antes = filaPrev ? filaAPlan(hoja.getRange(filaPrev, 1, 1, COLS.length).getDisplayValues()[0]) : null;
   const presupuesto = (plan.presupuesto || []).filter(x => x && String(x.concepto || '').trim());
   const total = presupuesto.reduce((s, x) => s + (Number(x.importe) || 0), 0);
   const fecha = esFecha(plan.fecha) ? plan.fecha : '';
@@ -371,12 +375,24 @@ function guardar(hoja, plan) {
   rango.setNumberFormat('@');
   hoja.getRange(destino, 7).setNumberFormat('#,##0.00 "€"');
   rango.setValues([fila]);
-  return filaAPlan(hoja.getRange(destino, 1, 1, COLS.length).getDisplayValues()[0]);
+  const despues = filaAPlan(hoja.getRange(destino, 1, 1, COLS.length).getDisplayValues()[0]);
+  if (ss) {
+    if (!antes) registrar(ss, yo, 'creó', id, despues.titulo, '');
+    else {
+      const cambios = diferencias(antes, despues);
+      if (cambios) registrar(ss, yo, 'editó', id, despues.titulo, cambios);
+    }
+  }
+  return despues;
 }
 
-function borrar(ss, hoja, id) {
+function borrar(ss, hoja, id, yo) {
   const r = buscarFila(hoja, id);
-  if (r) hoja.deleteRow(r);
+  if (r) {
+    const plan = filaAPlan(hoja.getRange(r, 1, 1, COLS.length).getDisplayValues()[0]);
+    hoja.deleteRow(r);
+    registrar(ss, yo, 'borró', id, plan.titulo, [plan.fecha, plan.participantes.join(', ')].filter(Boolean).join(' · '));
+  }
   // limpia notas y valoraciones del plan borrado
   [[H_NOT, 1, 6], [H_VAL, 0, 4], [H_AVI, 1, 6]].forEach(([nombre, col, ncols]) => {
     const sh = nombre === H_AVI ? hojaAvisos(ss) : ss.getSheetByName(nombre);
@@ -391,4 +407,59 @@ function buscarFila(hoja, id) {
   const ids = hoja.getRange(2, 1, n - 1, 1).getDisplayValues();
   for (let i = 0; i < ids.length; i++) if (ids[i][0] === id) return i + 2;
   return 0;
+}
+
+/* ---------- registro: tarjetas abiertas y cambios en planes ---------- */
+function hojaRegistro(ss) {
+  let sh = ss.getSheetByName(H_REG);
+  if (!sh) {
+    sh = ss.insertSheet(H_REG);
+    sh.getRange(1, 1, 1, 6).setValues([['fecha', 'usuario', 'accion', 'plan_id', 'plan', 'detalle']]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    sh.setColumnWidth(1, 130); sh.setColumnWidth(5, 220); sh.setColumnWidth(6, 420);
+  }
+  return sh;
+}
+
+function registrar(ss, yo, accion, planId, titulo, detalle) {
+  registrarFilas(ss, [[ahoraTxt(), yo || 'anónimo', accion, planId, titulo || '(sin título)', detalle || '']]);
+}
+
+function registrarFilas(ss, filas) {
+  if (!filas.length) return;
+  const sh = hojaRegistro(ss);
+  sh.getRange(sh.getLastRow() + 1, 1, filas.length, 6).setNumberFormat('@').setValues(filas);
+}
+
+function registrarVistas(ss, hoja, ids, yo) {
+  const quiero = (Array.isArray(ids) ? ids : [ids]).map(String).filter(Boolean).slice(0, 50);
+  if (!quiero.length) return { ok: true };
+  const titulos = {};
+  filasDe(hoja, 2).forEach(f => { titulos[f[0]] = f[1]; });
+  const ahora = ahoraTxt();
+  registrarFilas(ss, quiero.filter(id => id in titulos)
+    .map(id => [ahora, yo || 'anónimo', 'abrió', id, titulos[id] || '(sin título)', '']));
+  return { ok: true };
+}
+
+function diferencias(a, b) {
+  const corto = t => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t ? (t.length > 60 ? t.slice(0, 57) + '…' : t) : '(vacío)'; };
+  const lista = (nombre, x, y) => {
+    const mas = y.filter(v => x.indexOf(v) < 0), menos = x.filter(v => y.indexOf(v) < 0);
+    if (!mas.length && !menos.length) return null;
+    return nombre + ': ' + mas.map(v => '+' + corto(v)).concat(menos.map(v => '−' + corto(v))).join(' ');
+  };
+  const cambio = (nombre, x, y) => String(x || '') === String(y || '') ? null : nombre + ': ' + corto(x) + ' → ' + corto(y);
+  const total = arr => arr.reduce((s, g) => s + (Number(g.importe) || 0), 0);
+  const presA = presupuestoATexto(a.presupuesto), presB = presupuestoATexto(b.presupuesto);
+  return [
+    cambio('título', a.titulo, b.titulo),
+    cambio('fecha', a.fecha, b.fecha),
+    cambio('hasta', a.fechaFin, b.fechaFin),
+    String(a.descripcion || '') === String(b.descripcion || '') ? null : 'descripción editada',
+    lista('participantes', a.participantes, b.participantes),
+    cambio('parking', a.parking, b.parking),
+    lista('enlaces', a.links, b.links),
+    presA === presB ? null : 'presupuesto: ' + total(a.presupuesto) + ' € → ' + total(b.presupuesto) + ' €'
+  ].filter(Boolean).join(' · ');
 }
