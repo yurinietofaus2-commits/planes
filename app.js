@@ -446,6 +446,27 @@
     pintarYo();
     pintarAvisos();
     marcarVisibles();
+    registrarAbiertas();
+  }
+
+  /* ---------- registro de tarjetas abiertas ---------- */
+  const vistasEnviadas = new Map();   // id -> momento del último registro
+  let colaVistas = new Set(), tVistas = null;
+  function registrarAbiertas() {
+    if (!store.get(LS_CLAVE)) return;
+    const ahora = Date.now();
+    document.querySelectorAll('.card[data-id]').forEach(c => {
+      const id = c.dataset.id;
+      if (ahora - (vistasEnviadas.get(id) || 0) < 600000) return;   // como mucho una vez cada 10 min por plan
+      vistasEnviadas.set(id, ahora);
+      colaVistas.add(id);
+    });
+    if (!colaVistas.size) return;
+    clearTimeout(tVistas);
+    tVistas = setTimeout(() => {
+      const ids = [...colaVistas]; colaVistas = new Set();
+      apiPost({ action: 'view', ids }).catch(() => {});
+    }, 1500);
   }
 
   /* ---------- avisos de notas sin leer ---------- */
