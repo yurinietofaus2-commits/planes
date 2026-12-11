@@ -10,7 +10,7 @@ const H_NOT = 'Notas';         // id | plan_id | autor | para (uno o varios, uno
 const H_VAL = 'Valoraciones';  // plan_id | usuario | puntos | fecha
 const H_AVI = 'Avisos';        // id | plan_id | quien | para (uno por línea) | fecha | leido_por
 const CLAVE = 'TU_CLAVE'; // la real está solo en el proyecto de Apps Script
-const COLS = ['id', 'titulo', 'descripcion', 'links', 'fecha', 'presupuesto', 'total', 'actualizado', 'participantes', 'parking'];
+const COLS = ['id', 'titulo', 'descripcion', 'links', 'fecha', 'presupuesto', 'total', 'actualizado', 'participantes', 'parking', 'fecha_fin'];
 const TZ = 'Europe/Madrid';
 
 function doGet(e) {
@@ -74,6 +74,12 @@ function salida(obj) {
 
 const ahoraTxt = () => Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
 const hoyTxt = () => Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+const esFecha = f => /^\d{4}-\d{2}-\d{2}$/.test(f || '');
+// último día del plan: fecha_fin (col 11) si es posterior a fecha (col 5)
+function ultimoDia(hoja, fila) {
+  const v = hoja.getRange(fila, 5, 1, 7).getDisplayValues()[0];
+  return esFecha(v[6]) && v[6] > v[0] ? v[6] : v[0];
+}
 const nuevoId = () => Utilities.getUuid().slice(0, 8) + Date.now().toString(36);
 
 function filasDe(sh, ncols) {
@@ -199,8 +205,8 @@ function avisosPendientes(ss, yo) {
 function apuntar(ss, hoja, planId, yo, voy) {
   const fila = buscarFila(hoja, planId);
   if (!fila) return { ok: false, error: 'plan' };
-  const fecha = hoja.getRange(fila, 5).getDisplayValue();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(fecha) && fecha < hoyTxt()) return { ok: false, error: 'pasado' };
+  const fecha = ultimoDia(hoja, fila);
+  if (esFecha(fecha) && fecha < hoyTxt()) return { ok: false, error: 'pasado' };
   const celda = hoja.getRange(fila, 9);
   const lista = listaPara(celda.getDisplayValue());
   const y = yo.toLowerCase();
@@ -282,8 +288,8 @@ function valorar(ss, hoja, planId, puntos, yo) {
   if (!(pts >= 1 && pts <= 10)) return { ok: false, error: 'puntos' };
   const fila = buscarFila(hoja, planId);
   if (!fila) return { ok: false, error: 'plan' };
-  const fecha = hoja.getRange(fila, 5).getDisplayValue();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha >= hoyTxt()) return { ok: false, error: 'no_pasado' };
+  const fecha = ultimoDia(hoja, fila);
+  if (!esFecha(fecha) || fecha >= hoyTxt()) return { ok: false, error: 'no_pasado' };
   const apuntados = listaPara(hoja.getRange(fila, 9).getDisplayValue()).map(n => n.toLowerCase());
   if (apuntados.indexOf(yo.toLowerCase()) < 0) return { ok: false, error: 'no_apuntado' };
   const sh = ss.getSheetByName(H_VAL);
@@ -314,7 +320,8 @@ function filaAPlan(f) {
     presupuesto: textoAPresupuesto(f[5]),
     actualizado: f[7],
     participantes: f[8] ? f[8].split('\n').map(s => s.trim()).filter(Boolean) : [],
-    parking: f[9] || ''
+    parking: f[9] || '',
+    fechaFin: esFecha(f[10]) && f[10] > f[4] ? f[10] : ''
   };
 }
 
@@ -342,7 +349,8 @@ function guardar(hoja, plan) {
   const id = plan.id ? String(plan.id) : nuevoId();
   const presupuesto = (plan.presupuesto || []).filter(x => x && String(x.concepto || '').trim());
   const total = presupuesto.reduce((s, x) => s + (Number(x.importe) || 0), 0);
-  const fecha = /^\d{4}-\d{2}-\d{2}$/.test(plan.fecha || '') ? plan.fecha : '';
+  const fecha = esFecha(plan.fecha) ? plan.fecha : '';
+  const fechaFin = fecha && esFecha(plan.fechaFin) && plan.fechaFin > fecha ? plan.fechaFin : '';
   const fila = [
     id,
     String(plan.titulo || '').trim(),
@@ -353,7 +361,8 @@ function guardar(hoja, plan) {
     presupuesto.length ? total : '',
     ahoraTxt(),
     (plan.participantes || []).map(s => String(s).replace(/\n/g, ' ').trim()).filter(Boolean).join('\n'),
-    String(plan.parking || '').replace(/\n/g, ' ').trim()
+    String(plan.parking || '').replace(/\n/g, ' ').trim(),
+    fechaFin
   ];
 
   const r = buscarFila(hoja, id);
