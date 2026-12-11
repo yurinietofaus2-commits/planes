@@ -597,3 +597,24 @@ select {
   .avisos__menu { left: 0; right: auto; }
   .avisos__btn { width: 42px; height: 42px; }
 }
+
+/* v14 · apuntarse */
+.apunte { background: var(--moss); border-color: var(--moss); color: #fff; padding: 7px 16px; font-size: 14px; }
+.apunte:hover { background: var(--forest); border-color: var(--forest); }
+.apunte--voy { background: var(--sage-soft); border-color: var(--sage); color: var(--moss); }
+.apunte--voy:hover { background: #fff; border-color: var(--sage); }
+.apunte--seguro, .apunte--seguro:hover { background: #fff; border-color: var(--clay); color: var(--clay); }
+.avatar--yo { box-shadow: 0 0 0 2px var(--clay); }
+.person .avatar--yo { box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px var(--clay); }
+.mini__gente .avatar--yo { box-shadow: 0 0 0 2px var(--clay), 0 0 0 3.5px var(--paper); position: relative; z-index: 1; }
+.mini__gente .avatar--mas {
+  margin-left: 3px; padding: 0; cursor: pointer; line-height: 1;
+  background: transparent; color: var(--moss); border: 1.5px dashed var(--moss);
+  font: 700 14px var(--sans); box-shadow: none; transition: background .15s, color .15s, transform .15s;
+}
+.mini__gente > .avatar--mas:first-child { margin-left: 0; }
+.mini__gente .avatar--mas:hover, .mini__gente .avatar--mas:focus-visible { background: var(--moss); color: #fff; border-style: solid; transform: scale(1.12); }
+@media (hover: none) {
+  .mini__gente .avatar--mas { width: 24px; height: 24px; font-size: 15px; }
+}
+.aviso__txt span .aviso__quien { font: 700 13px var(--sans); color: var(--ink); }

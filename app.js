@@ -29,6 +29,7 @@
   let usuarios = [];        // [{nombre, reclamado}]
   let notas = [];           // notas visibles para mí
   let valoraciones = {};    // planId -> {media, n, mio, votantes}
+  let avisos = [];          // [{id, tipo:'apunte', planId, quien, fecha, leida}]
   let yo = null;            // nombre identificado
   let editando = null;      // id en edición
   const desplegados = new Set();
@@ -152,7 +153,7 @@
     const gente = (p.participantes || []);
     const people = gente.length
       ? `<div class="people" title="Participantes">
-           ${gente.map(n => `<span class="person"><span class="avatar" style="--h:${hue(n)}">${esc(iniciales(n))}</span>${esc(n)}</span>`).join('')}
+           ${gente.map(n => `<span class="person"><span class="avatar ${esYo(n) ? 'avatar--yo' : ''}" style="--h:${hue(n)}">${esc(iniciales(n))}</span>${esc(n)}</span>`).join('')}
          </div>`
       : '';
 
@@ -233,6 +234,9 @@
       ${rating}
       ${notasHtml}
       <div class="card__actions">
+        ${yo && !pasado ? (estabaApuntado(p)
+          ? `<button type="button" class="calbtn apunte apunte--voy" data-desapuntar="${esc(p.id)}" title="Pulsa para desapuntarte">✓ Voy</button>`
+          : `<button type="button" class="calbtn apunte" data-apuntar="${esc(p.id)}">🙋 Me apunto</button>`) : ''}
         ${cal}
         ${yo ? `<button type="button" class="calbtn" data-nota="${esc(p.id)}">🔒 Nota privada</button>` : ''}
       </div>
@@ -353,17 +357,22 @@
   });
 
   const noLeida = n => n.leida === false;
-  const estabaApuntado = p => !!yo && (p.participantes || []).some(n => n.toLowerCase() === yo.toLowerCase());
+  const esYo = n => !!yo && String(n).toLowerCase() === yo.toLowerCase();
+  const estabaApuntado = p => !!yo && (p.participantes || []).some(esYo);
 
   function mini(p) {
     const d = parseFecha(p.fecha);
     const dias = d ? diasHasta(d) : null;
     const pronto = dias !== null && dias >= 0 && dias <= 7;
-    const gente = p.participantes || [];
+    const gente = (p.participantes || []).slice().sort((a, b) => esYo(b) - esYo(a)); // tú, el primero
     const MAXAV = 4;
-    const avatares = gente.length
+    const puedoApuntarme = yo && !(d && dias < 0) && !estabaApuntado(p);
+    const masBtn = puedoApuntarme
+      ? `<button type="button" class="avatar avatar--mas" data-apuntar="${esc(p.id)}" title="Apuntarme" aria-label="Apuntarme a ${esc(p.titulo || 'este plan')}">+</button>`
+      : '';
+    const avatares = gente.length || masBtn
       ? `<span class="mini__gente" title="${esc(gente.join(', '))}">${gente.slice(0, MAXAV).map(n =>
-          `<span class="avatar" style="--h:${hue(n)}">${esc(iniciales(n))}</span>`).join('')}${gente.length > MAXAV ? `<span class="mini__mas">+${gente.length - MAXAV}</span>` : ''}</span>`
+          `<span class="avatar ${esYo(n) ? 'avatar--yo' : ''}" style="--h:${hue(n)}">${esc(iniciales(n))}</span>`).join('')}${gente.length > MAXAV ? `<span class="mini__mas">+${gente.length - MAXAV}</span>` : ''}${masBtn}</span>`
       : '';
     const nNotas = yo ? notas.filter(n => n.planId === p.id).length : 0;
     const nNuevas = yo ? notas.filter(n => n.planId === p.id && noLeida(n)).length : 0;
@@ -420,28 +429,47 @@
   }
 
   /* ---------- avisos de notas sin leer ---------- */
+  // notas sin leer + avisos de gente que se apunta a tus planes
+  function pendientes() {
+    if (!yo) return [];
+    return [...notas.filter(noLeida), ...avisos.filter(a => noLeida(a) && planes.some(p => p.id === a.planId))]
+      .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
+  }
   function pintarAvisos() {
-    const pend = yo ? notas.filter(noLeida) : [];
+    const pend = pendientes();
     $('#avisos').hidden = !pend.length;
     if (!pend.length) { $('#menuAvisos').hidden = true; return; }
+    const nNotas = pend.filter(x => !x.tipo).length;
+    const nApuntes = pend.length - nNotas;
+    const partes = [];
+    if (nNotas) partes.push(nNotas === 1 ? '1 nota sin leer' : nNotas + ' notas sin leer');
+    if (nApuntes) partes.push(nApuntes === 1 ? '1 persona nueva en tus planes' : nApuntes + ' personas nuevas en tus planes');
     $('#avisosN').textContent = pend.length > 9 ? '9+' : pend.length;
-    $('#btnAvisos').setAttribute('aria-label', pend.length + (pend.length === 1 ? ' nota sin leer' : ' notas sin leer'));
-    $('#menuAvisos').innerHTML = `<p class="avisos__t">${pend.length === 1 ? 'Tienes 1 nota sin leer' : 'Tienes ' + pend.length + ' notas sin leer'}</p>`
+    $('#btnAvisos').setAttribute('aria-label', 'Avisos: ' + partes.join(', '));
+    $('#menuAvisos').innerHTML = `<p class="avisos__t">Tienes ${partes.join(' y ')}</p>`
       + pend.map(n => {
         const p = planes.find(x => x.id === n.planId);
+        const titulo = esc(p ? (p.titulo || 'Plan sin título') : 'Plan');
+        if (n.tipo === 'apunte') {
+          return `<button type="button" class="aviso aviso--apunte" data-aviso="${esc(n.id)}">
+            <span class="avatar" style="--h:${hue(n.quien)}">${esc(iniciales(n.quien))}</span>
+            <span class="aviso__txt"><span>🙋 <b class="aviso__quien">${esc(n.quien)}</b> se ha apuntado a</span><b>${titulo}</b></span>
+          </button>`;
+        }
         return `<button type="button" class="aviso" data-aviso="${esc(n.id)}">
             <span class="avatar" style="--h:${hue(n.autor)}">${esc(iniciales(n.autor))}</span>
-            <span class="aviso__txt"><b>${esc(p ? (p.titulo || 'Plan sin título') : 'Plan')}</b>
+            <span class="aviso__txt"><b>${titulo}</b>
               <span>De ${esc(n.autor)}: ${esc(n.texto)}</span></span>
           </button>`;
       }).join('')
-      + `<button type="button" class="avisos__todas" id="avisosTodas">Marcar todas como leídas</button>`;
+      + `<button type="button" class="avisos__todas" id="avisosTodas">Marcar todo como leído</button>`;
   }
 
   async function marcarLeidas(ids) {
-    ids = ids.filter(id => { const n = notas.find(x => x.id === id); return n && noLeida(n); });
+    const todos = [...notas, ...avisos];
+    ids = ids.filter(id => { const n = todos.find(x => x.id === id); return n && noLeida(n); });
     if (!ids.length) return;
-    notas.forEach(n => { if (ids.includes(n.id)) n.leida = true; });
+    todos.forEach(n => { if (ids.includes(n.id)) n.leida = true; });
     guardarCache();
     pintarAvisos();
     try { await apiPost({ action: 'markRead', ids }); } catch (e) { /* se reintentará al volver a verla */ }
@@ -450,7 +478,7 @@
   // una nota cuenta como leída cuando su tarjeta está desplegada en pantalla
   function marcarVisibles() {
     if (!yo) return;
-    const ids = notas.filter(n => noLeida(n) && document.querySelector(`.card[data-id="${CSS.escape(n.planId)}"]`)).map(n => n.id);
+    const ids = [...notas, ...avisos].filter(n => noLeida(n) && document.querySelector(`.card[data-id="${CSS.escape(n.planId)}"]`)).map(n => n.id);
     if (ids.length) marcarLeidas(ids);
   }
 
@@ -464,12 +492,12 @@
     e.stopPropagation();
     if (e.target.closest('#avisosTodas')) {
       $('#menuAvisos').hidden = true;
-      marcarLeidas(notas.filter(noLeida).map(n => n.id)).then(render);
+      marcarLeidas(pendientes().map(n => n.id)).then(render);
       return;
     }
     const a = e.target.closest('[data-aviso]');
     if (!a) return;
-    const n = notas.find(x => x.id === a.dataset.aviso);
+    const n = [...notas, ...avisos].find(x => x.id === a.dataset.aviso);
     $('#menuAvisos').hidden = true;
     if (!n) return;
     desplegados.add(n.planId);
@@ -534,6 +562,21 @@
     const ir = e.target.closest('[data-ir]');
     if (ir) { irA(ir.dataset.ir); return; }
     if (e.target.closest('.mini__park')) return; // el parking abre el mapa sin desplegar
+    const ap = e.target.closest('[data-apuntar]');
+    if (ap) { apuntarme(ap.dataset.apuntar, true); return; }
+    const desap = e.target.closest('[data-desapuntar]');
+    if (desap) {
+      if (desap.dataset.seguro) { apuntarme(desap.dataset.desapuntar, false); return; }
+      desap.dataset.seguro = '1';
+      desap.classList.add('apunte--seguro');
+      desap.textContent = '¿Desapuntarte?';
+      clearTimeout(desap._t);
+      desap._t = setTimeout(() => {
+        if (!desap.isConnected) return;
+        delete desap.dataset.seguro; desap.classList.remove('apunte--seguro'); desap.textContent = '✓ Voy';
+      }, 4000);
+      return;
+    }
     const vota = e.target.closest('[data-vota]');
     if (vota) {
       const id = vota.dataset.vota;
@@ -552,6 +595,32 @@
     const m = e.target.closest && e.target.closest('.mini[data-desplegar]');
     if (m && e.target === m && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); m.click(); }
   });
+
+  /* ---------- apuntarse ---------- */
+  const enCurso = new Set();
+  async function apuntarme(id, voy) {
+    const p = planes.find(x => x.id === id);
+    if (!p || !yo || enCurso.has(id)) return;
+    const antes = (p.participantes || []).slice();
+    p.participantes = voy ? [...antes.filter(n => !esYo(n)), yo] : antes.filter(n => !esYo(n));
+    enCurso.add(id);
+    render();
+    try {
+      const r = await apiPost({ action: voy ? 'join' : 'leave', planId: id });
+      if (!r.ok) throw new Error(r.error);
+      const i = planes.findIndex(x => x.id === id);
+      if (i >= 0 && r.plan) planes[i] = r.plan;
+      guardarCache();
+      toast(voy ? '¡Apuntado! 🙋' : 'Te has desapuntado');
+    } catch (err) {
+      p.participantes = antes;
+      const m = String(err.message || err);
+      toast(m === 'pasado' ? 'Este plan ya ha pasado' : m === 'plan' ? 'Este plan ya no existe' : m === 'sesion' ? 'Vuelve a identificarte' : 'No se ha podido guardar. Inténtalo de nuevo', true);
+    } finally {
+      enCurso.delete(id);
+      render();
+    }
+  }
 
   function irA(id, sinScrollSiVisible) {
     const p = planes.find(x => x.id === id);
@@ -574,7 +643,7 @@
   }
 
   function guardarCache() {
-    store.set(LS_CACHE, JSON.stringify({ planes, usuarios, notas, valoraciones, yo }));
+    store.set(LS_CACHE, JSON.stringify({ planes, usuarios, notas, valoraciones, avisos, yo }));
   }
 
   function aplicarDatos(r) {
@@ -582,6 +651,7 @@
     usuarios = r.usuarios || [];
     notas = r.notas || [];
     valoraciones = r.valoraciones || {};
+    avisos = r.avisos || [];
     yo = r.yo || null;
   }
 
@@ -591,7 +661,7 @@
       try {
         const c = JSON.parse(cache);
         if (Array.isArray(c)) aplicarDatos({ planes: c }); else aplicarDatos(c);
-        if (!sesion()) { yo = null; notas = []; }
+        if (!sesion()) { yo = null; notas = []; avisos = []; }
         render();
       } catch (e) { skeleton(); }
     } else skeleton();
