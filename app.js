@@ -46,6 +46,12 @@
   const hoy = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
   const parseFecha = f => { if (!/^\d{4}-\d{2}-\d{2}$/.test(f || '')) return null; const [y, m, d] = f.split('-').map(Number); return new Date(y, m - 1, d); };
   const diasHasta = d => Math.round((d - hoy()) / 86400000);
+  // varios días: fechaFin opcional (> fecha)
+  const finDe = p => { const a = parseFecha(p.fecha); const b = parseFecha(p.fechaFin); return a && b && b > a ? b : a; };
+  const nDias = p => { const a = parseFecha(p.fecha); return a ? Math.round((finDe(p) - a) / 86400000) + 1 : 0; };
+  const yaPasado = p => { const f = finDe(p); return !!f && f < hoy(); };
+  const mesCorto = d => d.toLocaleDateString('es-ES', { month: 'short' }).replace('.', '');
+  const diaSem = d => d.toLocaleDateString('es-ES', { weekday: 'short' }).replace('.', '');
 
   function cuando(dias) {
     if (dias === 0) return 'Hoy';
@@ -105,7 +111,7 @@
     for (const p of lista) {
       const d = parseFecha(p.fecha);
       if (!d) sin.push(p);
-      else if (d >= h) prox.push(p);
+      else if (finDe(p) >= h) prox.push(p);
       else pas.push(p);
     }
     prox.sort((a, b) => a.fecha.localeCompare(b.fecha));
@@ -117,10 +123,19 @@
   function tarjeta(p, plegable) {
     const d = parseFecha(p.fecha);
     const dias = d ? diasHasta(d) : null;
-    const pronto = dias !== null && dias >= 0 && dias <= 7;
+    const multi = nDias(p) > 1;
+    const fin = finDe(p);
+    const enCurso = multi && dias < 0 && fin >= hoy();
+    const pronto = (dias !== null && dias >= 0 && dias <= 7) || enCurso;
     const cls = ['card', !d && 'card--sinfecha', pronto && 'card--pronto'].filter(Boolean).join(' ');
 
-    const datebox = d
+    const datebox = d && multi
+      ? `<div class="datebox datebox--multi" title="${esc(d.toLocaleDateString('es-ES', { dateStyle: 'full' }) + ' – ' + fin.toLocaleDateString('es-ES', { dateStyle: 'full' }))}">
+           <span class="datebox__m">${esc(mesCorto(d))}${fin.getMonth() !== d.getMonth() ? '–' + esc(mesCorto(fin)) : ''}</span>
+           <span class="datebox__d">${d.getDate()}<small>–</small>${fin.getDate()}</span>
+           <span class="datebox__w">${esc(diaSem(d))}–${esc(diaSem(fin))}</span>
+         </div>`
+      : d
       ? `<div class="datebox" title="${esc(d.toLocaleDateString('es-ES', { dateStyle: 'full' }))}">
            <span class="datebox__m">${esc(d.toLocaleDateString('es-ES', { month: 'short' }).replace('.', ''))}</span>
            <span class="datebox__d">${d.getDate()}</span>
@@ -129,7 +144,10 @@
       : `<div class="datebox datebox--none" title="Sin fecha"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></div>`;
 
     const when = d
-      ? `<span class="when ${dias < 0 ? 'when--past' : ''}">${cuando(dias)}</span>`
+      ? (enCurso
+          ? `<span class="when">En curso · día ${1 - dias} de ${nDias(p)}</span>`
+          : `<span class="when ${yaPasado(p) ? 'when--past' : ''}">${cuando(yaPasado(p) ? diasHasta(fin) : dias)}</span>`)
+        + (multi ? `<span class="durac">${nDias(p)} días</span>` : '')
       : `<span class="when when--past">Cuando surja</span>`;
 
     const links = (p.links || []).map(u => {
@@ -183,7 +201,7 @@
         }).join('')}</div>`
       : '';
 
-    const pasado = d && dias < 0;
+    const pasado = yaPasado(p);
     const v = valoraciones[p.id];
     const rating = pasado
       ? `<div class="rating">
@@ -218,7 +236,7 @@
         ${datebox}
         <div class="card__titles">
           <h3 class="card__title ${p.titulo ? '' : 'card__title--empty'}">${p.titulo ? esc(p.titulo) : 'Plan sin título'}</h3>
-          ${when}
+          <div class="card__when">${when}</div>
         </div>
       </div>
       <button class="iconbtn card__edit" type="button" data-editar="${esc(p.id)}" aria-label="Editar plan">
@@ -272,7 +290,7 @@
   const yyyymmdd = d => d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
   function rangoDia(p) {
     const d = parseFecha(p.fecha);
-    const sig = new Date(d); sig.setDate(sig.getDate() + 1);
+    const sig = new Date(finDe(p)); sig.setDate(sig.getDate() + 1);
     return [yyyymmdd(d), yyyymmdd(sig)];
   }
   function detallesEvento(p) {
@@ -363,10 +381,10 @@
   function mini(p) {
     const d = parseFecha(p.fecha);
     const dias = d ? diasHasta(d) : null;
-    const pronto = dias !== null && dias >= 0 && dias <= 7;
+    const pronto = (dias !== null && dias >= 0 && dias <= 7) || (dias < 0 && !yaPasado(p));
     const gente = (p.participantes || []).slice().sort((a, b) => esYo(b) - esYo(a)); // tú, el primero
     const MAXAV = 4;
-    const puedoApuntarme = yo && !(d && dias < 0) && !estabaApuntado(p);
+    const puedoApuntarme = yo && !yaPasado(p) && !estabaApuntado(p);
     const masBtn = puedoApuntarme
       ? `<button type="button" class="avatar avatar--mas" data-apuntar="${esc(p.id)}" title="Apuntarme" aria-label="Apuntarme a ${esc(p.titulo || 'este plan')}">+</button>`
       : '';
@@ -376,23 +394,25 @@
       : '';
     const nNotas = yo ? notas.filter(n => n.planId === p.id).length : 0;
     const nNuevas = yo ? notas.filter(n => n.planId === p.id && noLeida(n)).length : 0;
-    const v = d && dias < 0 ? valoraciones[p.id] : null;
+    const v = yaPasado(p) ? valoraciones[p.id] : null;
+    const fin = finDe(p), multi = nDias(p) > 1, enCurso = multi && dias < 0 && fin >= hoy();
     const park = String(p.parking || '').trim();
     return `<div class="mini ${!d ? 'mini--sinfecha' : ''} ${pronto ? 'mini--pronto' : ''}" role="button" tabindex="0" data-desplegar="${esc(p.id)}" data-id="${esc(p.id)}" aria-label="Desplegar ${esc(p.titulo || 'plan')}">
-        ${d ? `<span class="mini__fecha"><b>${d.getDate()}</b>${esc(d.toLocaleDateString('es-ES', { month: 'short' }).replace('.', ''))}</span>`
+        ${d && multi ? `<span class="mini__fecha mini__fecha--multi"><b>${d.getDate()}–${fin.getDate()}</b>${esc(mesCorto(d))}${fin.getMonth() !== d.getMonth() ? '–' + esc(mesCorto(fin)) : ''}</span>`
+          : d ? `<span class="mini__fecha"><b>${d.getDate()}</b>${esc(d.toLocaleDateString('es-ES', { month: 'short' }).replace('.', ''))}</span>`
             : `<span class="mini__fecha mini__fecha--none"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></span>`}
         <span class="mini__txt">
           <span class="mini__titulo">${p.titulo ? esc(p.titulo) : 'Plan sin título'}</span>
           <span class="mini__meta">
             ${!d && String(p.descripcion || '').replace(/\s+/g, ' ').trim()
               ? `<span class="mini__desc" title="${esc(String(p.descripcion))}">${esc(String(p.descripcion || '').replace(/\s+/g, ' ').trim())}</span>`
-              : `<span class="mini__when">${d ? cuando(dias) : 'Cuando surja'}</span>`}
+              : `<span class="mini__when">${!d ? 'Cuando surja' : enCurso ? 'En curso' : cuando(yaPasado(p) ? diasHasta(fin) : dias)}${multi ? ' · ' + nDias(p) + ' días' : ''}</span>`}
             ${v ? `<span class="mini__stars" title="${v.n} ${v.n === 1 ? 'voto' : 'votos'}">★ ${String(v.media).replace('.', ',')}</span>` : ''}
             ${nNotas ? `<span class="mini__notas ${nNuevas ? 'mini__notas--nueva' : ''}" title="${nNotas} ${nNotas === 1 ? 'nota privada' : 'notas privadas'}${nNuevas ? ', ' + nNuevas + ' sin leer' : ''}">🔒 ${nNotas}</span>` : ''}
             ${avatares}
           </span>
         </span>
-        ${d && dias < 0
+        ${yaPasado(p)
           ? (estabaApuntado(p)
               ? `<button type="button" class="mini__vota ${v && v.mio ? 'mini__vota--hecho' : ''}" data-vota="${esc(p.id)}">${v && v.mio ? '★ ' + v.mio : 'VOTA'}</button>`
               : '')
@@ -518,7 +538,11 @@
   const isoDia = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   function pintarCalendario() {
     const porDia = {};
-    planes.forEach(p => { if (parseFecha(p.fecha)) (porDia[p.fecha] = porDia[p.fecha] || []).push(p); });
+    planes.slice().sort((a, b) => nDias(b) - nDias(a) || String(a.fecha).localeCompare(String(b.fecha))).forEach(p => {
+      const a = parseFecha(p.fecha); if (!a) return;
+      const f = finDe(p);
+      for (const x = new Date(a); x <= f; x.setDate(x.getDate() + 1)) (porDia[isoDia(x)] = porDia[isoDia(x)] || []).push(p);
+    });
     const titulo = calMes.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
     $('#calMesTitulo').textContent = titulo.charAt(0).toUpperCase() + titulo.slice(1);
     const inicio = new Date(calMes);
@@ -531,10 +555,12 @@
       const iso = isoDia(d);
       const evs = porDia[iso] || [];
       const fuera = d.getMonth() !== calMes.getMonth();
-      const cls = ['dia', fuera && 'dia--fuera', iso === hoyIso && 'dia--hoy', evs.length && 'dia--plan', evs.length && iso < hoyIso && 'dia--pasado'].filter(Boolean).join(' ');
+      const cls = ['dia', fuera && 'dia--fuera', iso === hoyIso && 'dia--hoy', evs.length && 'dia--plan', evs.length && evs.every(yaPasado) && 'dia--pasado'].filter(Boolean).join(' ');
+      const tramo = e => { if (nDias(e) < 2) return ''; const ini = e.fecha === iso, fin = isoDia(finDe(e)) === iso; return (ini ? 'dia__ev--ini' : fin ? 'dia__ev--fin' : 'dia__ev--med') + (d.getDay() === 0 && !fin ? ' dia__ev--corteD' : '') + (d.getDay() === 1 && !ini ? ' dia__ev--corteI' : ''); };
+      const etiqueta = e => (nDias(e) < 2 || e.fecha === iso || d.getDay() === 1) ? esc(e.titulo || 'Plan') : '&nbsp;';
       html += `<button type="button" class="${cls}" ${evs.length ? `data-dia="${iso}"` : 'tabindex="-1"'} title="${esc(evs.map(e => e.titulo || 'Plan').join(' · '))}">
           <span class="dia__n">${d.getDate()}</span>
-          ${evs.slice(0, 2).map(e => `<span class="dia__ev">${esc(e.titulo || 'Plan')}</span>`).join('')}
+          ${evs.slice(0, 2).map(e => `<span class="dia__ev ${tramo(e)} ${yaPasado(e) ? 'dia__ev--pas' : ''}">${etiqueta(e)}</span>`).join('')}
           ${evs.length > 2 ? `<span class="dia__mas">+${evs.length - 2}</span>` : ''}
           ${evs.length ? `<span class="dia__dots">${evs.slice(0, 3).map(() => '<i></i>').join('')}</span>` : ''}
         </button>`;
@@ -549,7 +575,7 @@
     if (e.target.closest('#calHoy')) { const d = new Date(); calMes = new Date(d.getFullYear(), d.getMonth(), 1); pintarCalendario(); return; }
     const dia = e.target.closest('[data-dia]');
     if (dia) {
-      const evs = planes.filter(p => p.fecha === dia.dataset.dia);
+      const evs = planes.filter(p => p.fecha && p.fecha <= dia.dataset.dia && isoDia(finDe(p)) >= dia.dataset.dia);
       if (evs.length === 1) { irA(evs[0].id); return; }
       let fecha = parseFecha(dia.dataset.dia).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
       fecha = fecha.charAt(0).toUpperCase() + fecha.slice(1);
@@ -626,7 +652,7 @@
     const p = planes.find(x => x.id === id);
     if (!p) return;
     const d = parseFecha(p.fecha);
-    if (d && d < hoy()) document.querySelector('.pasados').open = true;
+    if (yaPasado(p)) document.querySelector('.pasados').open = true;
     let el = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
     if (!el) { desplegados.add(id); render(); el = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`); }
     if (!el) return;
@@ -810,7 +836,20 @@
   };
 
   $('#btnAddLink').onclick = () => filaLink().querySelector('input').focus();
-  $('#btnSinFecha').onclick = () => { $('#inFecha').value = ''; };
+  $('#btnSinFecha').onclick = () => { $('#inFecha').value = ''; $('#varios').checked = false; syncVarios(); };
+  function syncVarios() {
+    const on = $('#varios').checked;
+    $('#finRow').hidden = !on;
+    $('#inFechaFin').min = $('#inFecha').value || '';
+    if (on && !$('#inFechaFin').value && $('#inFecha').value) {
+      const d = parseFecha($('#inFecha').value); d.setDate(d.getDate() + 1); $('#inFechaFin').value = isoDia(d);
+    }
+    $('#durTxt').textContent = on && $('#inFecha').value && $('#inFechaFin').value > $('#inFecha').value
+      ? (Math.round((parseFecha($('#inFechaFin').value) - parseFecha($('#inFecha').value)) / 86400000) + 1) + ' días' : '';
+  }
+  $('#varios').onchange = syncVarios;
+  $('#inFecha').addEventListener('change', syncVarios);
+  $('#inFechaFin').addEventListener('change', syncVarios);
 
   function abrir(plan) {
     editando = plan ? plan.id : null;
@@ -825,11 +864,14 @@
       form.titulo.value = plan.titulo || '';
       form.descripcion.value = plan.descripcion || '';
       form.fecha.value = plan.fecha || '';
+      form.fechaFin.value = plan.fechaFin || '';
       form.parking.value = plan.parking || '';
       (plan.links || []).forEach(l => filaLink(l));
       (plan.presupuesto || []).forEach(g => filaGasto(g.concepto, g.importe, !CONCEPTOS.some(c => c.n.toLowerCase() === g.concepto.toLowerCase())));
     }
     personas = plan ? [...(plan.participantes || [])] : [];
+    $('#varios').checked = !!(plan && plan.fechaFin);
+    syncVarios();
     $('#inPersona').value = '';
     pintarPersonas();
     if (!$('#links').children.length) filaLink();
@@ -853,6 +895,7 @@
       titulo: form.titulo.value.trim(),
       descripcion: form.descripcion.value.trim(),
       fecha: form.fecha.value,
+      fechaFin: $('#varios').checked && form.fechaFin.value > form.fecha.value ? form.fechaFin.value : '',
       links: [...$('#links').querySelectorAll('input')].map(i => normalizaUrl(i.value)).filter(Boolean),
       presupuesto: leerGastos(),
       participantes: (añadirPersona($('#inPersona').value), [...personas]),

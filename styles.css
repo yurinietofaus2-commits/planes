@@ -618,3 +618,22 @@ select {
   .mini__gente .avatar--mas { width: 24px; height: 24px; font-size: 15px; }
 }
 .aviso__txt span .aviso__quien { font: 700 13px var(--sans); color: var(--ink); }
+
+/* proto · varios días */
+.card__when { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.durac { font: 700 11.5px var(--sans); color: var(--river); background: #e4eef0; border: 1px solid #c9dde1; border-radius: 99px; padding: 1px 8px; white-space: nowrap; }
+.datebox--multi { min-width: 74px; }
+.datebox--multi .datebox__d { font-size: 21px; }
+.datebox--multi .datebox__d small { font-size: 16px; color: var(--muted); margin: 0 1px; }
+.mini__fecha--multi b { font-size: 15px; letter-spacing: -.02em; }
+.varios { display: inline-flex; align-items: center; gap: 7px; margin-top: 8px; font: 600 13.5px var(--sans); color: var(--moss); cursor: pointer; }
+.varios input { width: 16px; height: 16px; accent-color: var(--moss); }
+#finRow { margin-top: 8px; align-items: center; }
+.fin-lbl { font: 700 13px var(--sans); color: var(--muted); }
+.dia { overflow: visible; }
+.dia__ev--ini { border-radius: 5px 0 0 5px; margin-right: -10px; }
+.dia__ev--med { border-radius: 0; margin: 0 -10px; }
+.dia__ev--fin { border-radius: 0 5px 5px 0; margin-left: -10px; }
+.dia__ev--pas { background: #a59d88; }
+.dia__ev--corteD { margin-right: 0; border-top-right-radius: 5px; border-bottom-right-radius: 5px; }
+.dia__ev--corteI { margin-left: 0; border-top-left-radius: 5px; border-bottom-left-radius: 5px; }
