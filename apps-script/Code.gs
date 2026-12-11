@@ -9,7 +9,10 @@ const H_USU = 'Usuarios';      // nombre | codigo_hash | reclamado | anadido_por
 const H_NOT = 'Notas';         // id | plan_id | autor | para (uno o varios, uno por línea) | texto | fecha | leida_por
 const H_VAL = 'Valoraciones';  // plan_id | usuario | puntos | fecha
 const H_REG = 'Registro';      // fecha | usuario | accion | plan_id | plan | detalle
-const H_AVI = 'Avisos';        // id | plan_id | quien | para (uno por línea) | fecha | leido_por
+const H_AVI = 'Avisos';
+const H_DIS = 'Dispositivos';  // token | usuario | plataforma | creado | ultimo
+const FCM_PROYECTO = 'planes-d1599';
+const WEB_URL = 'https://yurinietofaus2-commits.github.io/planes/';        // id | plan_id | quien | para (uno por línea) | fecha | leido_por
 const CLAVE = 'TU_CLAVE'; // la real está solo en el proyecto de Apps Script
 const COLS = ['id', 'titulo', 'descripcion', 'links', 'fecha', 'presupuesto', 'total', 'actualizado', 'participantes', 'parking', 'fecha_fin'];
 const TZ = 'Europe/Madrid';
@@ -50,7 +53,24 @@ function responder(p) {
 
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
+    let res = null;
     try {
+      res = ejecutar(accion, p, ss, hoja, yo);
+    } finally {
+      lock.releaseLock();
+    }
+    try { enviarCola(ss); } catch (e) { console.error('push', e); }   // los avisos se envían ya sin bloquear la hoja
+    return res || salida({ ok: false, error: 'accion desconocida' });
+  } catch (err) {
+    return salida({ ok: false, error: String(err) });
+  }
+}
+
+function ejecutar(accion, p, ss, hoja, yo) {
+  {
+    {
+      if (accion === 'subscribe') return yo ? salida(suscribir(ss, String(p.token || ''), yo, String(p.plataforma || ''))) : salida({ ok: false, error: 'sesion' });
+      if (accion === 'unsubscribe') return salida(desuscribir(ss, String(p.token || '')));
       if (accion === 'save') return salida({ ok: true, plan: guardar(hoja, p.plan || {}, ss, yo) });
       if (accion === 'delete') { borrar(ss, hoja, String(p.id || ''), yo); return salida({ ok: true }); }
       if (accion === 'view') return salida(registrarVistas(ss, hoja, p.ids, yo));
@@ -61,13 +81,9 @@ function responder(p) {
       if (accion === 'deleteNota') return yo ? salida(borrarNota(ss, String(p.id || ''), yo)) : salida({ ok: false, error: 'sesion' });
       if (accion === 'join' || accion === 'leave') return yo ? salida(apuntar(ss, hoja, String(p.planId || ''), yo, accion === 'join')) : salida({ ok: false, error: 'sesion' });
       if (accion === 'rate') return yo ? salida(valorar(ss, hoja, String(p.planId || ''), p.puntos, yo)) : salida({ ok: false, error: 'sesion' });
-    } finally {
-      lock.releaseLock();
     }
-    return salida({ ok: false, error: 'accion desconocida' });
-  } catch (err) {
-    return salida({ ok: false, error: String(err) });
   }
+  return null;
 }
 
 function salida(obj) {
@@ -221,6 +237,8 @@ function apuntar(ss, hoja, planId, yo, voy) {
     if (otros.length) {
       avisos.getRange(avisos.getLastRow() + 1, 1, 1, 6).setNumberFormat('@')
         .setValues([[nuevoId(), planId, yo, otros.join('\n'), ahoraTxt(), '']]);
+      const titulo = hoja.getRange(fila, 2).getDisplayValue() || 'un plan';
+      encolar(otros, '🙋 ' + yo + ' se apunta a ' + titulo, lista.length === 2 ? 'Ya sois 2' : 'Ya vais ' + lista.length, planId, 'apunte-' + planId);
     }
   } else if (!voy && esta) {
     celda.setNumberFormat('@').setValue(lista.filter(n => n.toLowerCase() !== y).join('\n'));
@@ -250,6 +268,10 @@ function guardarNota(ss, hoja, p, yo) {
   sh.getRange(sh.getLastRow() + 1, 1, 1, 6).setNumberFormat('@')
     .setValues([[nota.id, nota.planId, nota.autor, para.join('\n'), nota.texto, nota.fecha]]);
   nota.leida = true;
+  if (para.length) {
+    const titulo = hoja.getRange(buscarFila(hoja, planId), 2).getDisplayValue() || 'un plan';
+    encolar(para, '🔒 Nota privada de ' + yo, 'En «' + titulo + '». Ábrela para leerla.', planId, 'nota-' + nota.id);
+  }
   return { ok: true, nota: nota };
 }
 
@@ -377,10 +399,22 @@ function guardar(hoja, plan, ss, yo) {
   rango.setValues([fila]);
   const despues = filaAPlan(hoja.getRange(destino, 1, 1, COLS.length).getDisplayValues()[0]);
   if (ss) {
-    if (!antes) registrar(ss, yo, 'creó', id, despues.titulo, '');
-    else {
+    const quien = yo || 'Alguien';
+    const titulo = despues.titulo || 'Plan sin título';
+    if (!antes) {
+      registrar(ss, yo, 'creó', id, despues.titulo, '');
+      const todos = usuarios(ss).map(u => u.nombre).filter(n => !yo || n.toLowerCase() !== yo.toLowerCase());
+      encolar(todos, '🆕 Nuevo plan: ' + titulo, quien + ' lo ha creado' + (despues.fecha ? ' para el ' + fechaBonita(despues.fecha) : '') + '. ¿Te apuntas?', id, 'nuevo-' + id);
+    } else {
       const cambios = diferencias(antes, despues);
       if (cambios) registrar(ss, yo, 'editó', id, despues.titulo, cambios);
+      if (antes.fecha !== despues.fecha || antes.fechaFin !== despues.fechaFin) {
+        const dest = despues.participantes.filter(n => !yo || n.toLowerCase() !== yo.toLowerCase());
+        const cuando = despues.fecha
+          ? 'Ahora es el ' + fechaBonita(despues.fecha) + (despues.fechaFin ? ' – ' + fechaBonita(despues.fechaFin) : '')
+          : 'Ahora está sin fecha';
+        encolar(dest, '📅 Cambio de fecha: ' + titulo, cuando + ' (lo ha cambiado ' + quien + ')', id, 'fecha-' + id);
+      }
     }
   }
   return despues;
@@ -477,4 +511,124 @@ function diferencias(a, b) {
     lista('enlaces', a.links, b.links),
     presA === presB ? null : 'presupuesto: ' + total(a.presupuesto) + ' € → ' + total(b.presupuesto) + ' €'
   ].filter(Boolean).join(' · ');
+}
+
+/* ---------- avisos en el móvil (Firebase Cloud Messaging) ---------- */
+function hojaDispositivos(ss) {
+  let sh = ss.getSheetByName(H_DIS);
+  if (!sh) {
+    sh = ss.insertSheet(H_DIS);
+    sh.getRange(1, 1, 1, 5).setValues([['token', 'usuario', 'plataforma', 'creado', 'ultimo']]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function suscribir(ss, token, yo, plataforma) {
+  if (!token || token.length < 20) return { ok: false, error: 'token' };
+  const sh = hojaDispositivos(ss);
+  const filas = filasDe(sh, 5);
+  const i = filas.findIndex(f => f[0] === token);
+  if (i >= 0) {
+    sh.getRange(i + 2, 2, 1, 4).setNumberFormat('@').setValues([[yo, plataforma || filas[i][2], filas[i][3], ahoraTxt()]]);
+  } else {
+    sh.getRange(sh.getLastRow() + 1, 1, 1, 5).setNumberFormat('@').setValues([[token, yo, plataforma, ahoraTxt(), ahoraTxt()]]);
+  }
+  return { ok: true };
+}
+
+function desuscribir(ss, token) {
+  if (!token) return { ok: true };
+  const sh = hojaDispositivos(ss);
+  const filas = filasDe(sh, 1);
+  for (let i = filas.length - 1; i >= 0; i--) if (filas[i][0] === token) sh.deleteRow(i + 2);
+  return { ok: true };
+}
+
+const fechaBonita = f => {
+  if (!esFecha(f)) return f;
+  const d = new Date(f + 'T12:00:00');
+  return Utilities.formatDate(d, TZ, 'd') + ' de ' + ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'][d.getMonth()];
+};
+
+let COLA = [];
+function encolar(nombres, titulo, cuerpo, planId, tag) {
+  const vistos = {};
+  (nombres || []).forEach(n => { n = String(n || '').trim(); if (n && !vistos[n.toLowerCase()]) { vistos[n.toLowerCase()] = 1; COLA.push({ n: n, titulo: titulo, cuerpo: cuerpo, planId: planId, tag: tag }); } });
+}
+
+function enviarCola(ss) {
+  if (!COLA.length) return { enviados: 0 };
+  const cola = COLA; COLA = [];
+  const disp = filasDe(hojaDispositivos(ss), 2).filter(f => f[0]);
+  const reqs = [], tokens = [];
+  const oauth = ScriptApp.getOAuthToken();
+  cola.forEach(a => {
+    disp.filter(d => d[1].toLowerCase() === a.n.toLowerCase()).forEach(d => {
+      tokens.push(d[0]);
+      reqs.push({
+        url: 'https://fcm.googleapis.com/v1/projects/' + FCM_PROYECTO + '/messages:send',
+        method: 'post',
+        contentType: 'application/json',
+        muteHttpExceptions: true,
+        headers: { Authorization: 'Bearer ' + oauth, 'x-goog-user-project': FCM_PROYECTO },
+        payload: JSON.stringify({ message: {
+          token: d[0],
+          data: { titulo: a.titulo, cuerpo: a.cuerpo, url: WEB_URL + (a.planId ? '?plan=' + encodeURIComponent(a.planId) : ''), tag: a.tag || '' },
+          webpush: { headers: { Urgency: 'high', TTL: '86400' } }
+        } })
+      });
+    });
+  });
+  if (!reqs.length) return { enviados: 0 };
+  const resps = UrlFetchApp.fetchAll(reqs);
+  const caducados = [];
+  let ok = 0;
+  resps.forEach((r, i) => {
+    const c = r.getResponseCode();
+    if (c === 200) { ok++; return; }
+    const t = r.getContentText();
+    if (c === 404 || /UNREGISTERED|registration-token-not-registered/i.test(t)) caducados.push(tokens[i]);
+    else console.warn('FCM ' + c + ': ' + t.slice(0, 300));
+  });
+  caducados.forEach(t => desuscribir(ss, t));
+  return { enviados: ok, fallos: resps.length - ok, caducados: caducados.length };
+}
+
+/* Avisos diarios: recordatorio la víspera y petición de voto el día después */
+function avisosDiarios() {
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  const planes = leer(ss.getSheetByName(HOJA));
+  const hoy = new Date(hoyTxt() + 'T12:00:00');
+  const dia = n => Utilities.formatDate(new Date(hoy.getTime() + n * 86400000), TZ, 'yyyy-MM-dd');
+  const manana = dia(1), ayer = dia(-1);
+  planes.forEach(p => {
+    const gente = p.participantes || [];
+    if (!gente.length) return;
+    const fin = p.fechaFin || p.fecha;
+    if (p.fecha === manana) {
+      encolar(gente, '⏰ Mañana: ' + (p.titulo || 'plan'), (gente.length === 1 ? 'Vas tú' : 'Vais ' + gente.join(', ')) + (p.parking ? '. Toca para ver el parking' : ''), p.id, 'vispera-' + p.id);
+    }
+    if (fin === ayer) {
+      encolar(gente, '⭐ ¿Qué tal ' + (p.titulo || 'el plan') + '?', 'Puntúalo de 1 a 10 en Planes', p.id, 'vota-' + p.id);
+    }
+  });
+  return enviarCola(ss);
+}
+
+/* Ejecutar una vez desde el editor: crea el disparador diario (10:00) y pide los permisos */
+function instalarAvisos() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'avisosDiarios').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('avisosDiarios').timeBased().everyDays(1).atHour(10).inTimezone(TZ).create();
+  hojaDispositivos(SpreadsheetApp.openById(SHEET_ID));
+  return 'Disparador diario creado';
+}
+
+/* Prueba: envía un aviso a una persona */
+function probarAviso(nombre) {
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  encolar([nombre || 'Yuri'], '🏔️ Prueba de Planes', 'Si ves esto, los avisos funcionan', '', 'prueba');
+  const r = enviarCola(ss);
+  console.log(JSON.stringify(r));
+  return r;
 }
