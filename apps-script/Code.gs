@@ -632,3 +632,14 @@ function probarAviso(nombre) {
   console.log(JSON.stringify(r));
   return r;
 }
+
+/* Diagnóstico: comprueba que el script puede hablar con Firebase (con un token falso debe responder 400, no 401/403) */
+function probarFCM() {
+  const r = UrlFetchApp.fetch('https://fcm.googleapis.com/v1/projects/' + FCM_PROYECTO + '/messages:send', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'x-goog-user-project': FCM_PROYECTO },
+    payload: JSON.stringify({ message: { token: 'token-de-prueba', data: { titulo: 'x' } } })
+  });
+  console.log(r.getResponseCode() + ' ' + r.getContentText().slice(0, 400));
+  return r.getResponseCode();
+}
