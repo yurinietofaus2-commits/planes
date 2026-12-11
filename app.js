@@ -581,7 +581,7 @@
       const etiqueta = e => (nDias(e) < 2 || e.fecha === iso || d.getDay() === 1) ? esc(e.titulo || 'Plan') : '&nbsp;';
       html += `<button type="button" class="${cls}" ${evs.length ? `data-dia="${iso}"` : 'tabindex="-1"'} title="${esc(evs.map(e => e.titulo || 'Plan').join(' · '))}">
           <span class="dia__n">${d.getDate()}</span>
-          ${evs.slice(0, 2).map(e => `<span class="dia__ev ${tramo(e)} ${yaPasado(e) ? 'dia__ev--pas' : ''}">${etiqueta(e)}</span>`).join('')}
+          ${evs.slice(0, 2).map(e => `<span class="dia__ev ${tramo(e)} ${yaPasado(e) ? 'dia__ev--pas' : ''}" data-ir="${esc(e.id)}" title="${esc(e.titulo || 'Plan')}">${etiqueta(e)}</span>`).join('')}
           ${evs.length > 2 ? `<span class="dia__mas">+${evs.length - 2}</span>` : ''}
           ${evs.length ? `<span class="dia__dots">${evs.slice(0, 3).map(() => '<i></i>').join('')}</span>` : ''}
         </button>`;
@@ -594,6 +594,8 @@
     const mes = e.target.closest('[data-mes]');
     if (mes) { calMes = new Date(calMes.getFullYear(), calMes.getMonth() + Number(mes.dataset.mes), 1); pintarCalendario(); return; }
     if (e.target.closest('#calHoy')) { const d = new Date(); calMes = new Date(d.getFullYear(), d.getMonth(), 1); pintarCalendario(); return; }
+    const irEv = e.target.closest('.dia__ev[data-ir]');
+    if (irEv) { irA(irEv.dataset.ir); return; }   // clic en el nombre de un plan: lo abre directamente
     const dia = e.target.closest('[data-dia]');
     if (dia) {
       const evs = planes.filter(p => p.fecha && p.fecha <= dia.dataset.dia && isoDia(finDe(p)) >= dia.dataset.dia);
@@ -604,6 +606,11 @@
       l.innerHTML = `<span class="calmes__lista-t">${esc(fecha)}</span>` +
         evs.map(p => `<button type="button" class="pick" data-ir="${esc(p.id)}">${esc(p.titulo || 'Plan')} →</button>`).join('');
       l.hidden = false;
+      document.querySelectorAll('.dia--sel').forEach(x => x.classList.remove('dia--sel'));
+      dia.classList.add('dia--sel');
+      const r = l.getBoundingClientRect();
+      if (r.bottom > innerHeight || r.top < 0) l.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      l.classList.remove('calmes__lista--flash'); void l.offsetWidth; l.classList.add('calmes__lista--flash');
       return;
     }
     const ir = e.target.closest('[data-ir]');

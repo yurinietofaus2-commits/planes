@@ -637,3 +637,10 @@ select {
 .dia__ev--pas { background: #a59d88; }
 .dia__ev--corteD { margin-right: 0; border-top-right-radius: 5px; border-bottom-right-radius: 5px; }
 .dia__ev--corteI { margin-left: 0; border-top-left-radius: 5px; border-bottom-left-radius: 5px; }
+
+/* v17 · calendario: varios planes en un día */
+.dia__ev[data-ir] { cursor: pointer; }
+.dia__ev[data-ir]:hover { filter: brightness(1.15); }
+.dia--sel { box-shadow: inset 0 0 0 2px var(--moss); }
+.calmes__lista--flash { animation: listaFlash 1s ease; }
+@keyframes listaFlash { 0% { background: #e3ecd9; } 100% { background: transparent; } }
