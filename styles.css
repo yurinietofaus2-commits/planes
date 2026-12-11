@@ -644,3 +644,17 @@ select {
 .dia--sel { box-shadow: inset 0 0 0 2px var(--moss); }
 .calmes__lista--flash { animation: listaFlash 1s ease; }
 @keyframes listaFlash { 0% { background: #e3ecd9; } 100% { background: transparent; } }
+
+/* v18 · móvil: los planes de varios días como línea continua */
+@media (max-width: 640px) {
+  .dia__ev.dia__ev--ini, .dia__ev.dia__ev--med, .dia__ev.dia__ev--fin {
+    display: block; align-self: stretch; height: 5px; padding: 0; margin-top: 2px;
+    font-size: 0; line-height: 0; color: transparent; overflow: hidden;
+  }
+  .dia__ev--ini { margin-left: 3px; margin-right: -7px; border-radius: 3px 0 0 3px; }
+  .dia__ev--med { margin-left: -7px; margin-right: -7px; border-radius: 0; }
+  .dia__ev--fin { margin-left: -7px; margin-right: 3px; border-radius: 0 3px 3px 0; }
+  .dia__ev--corteD { margin-right: 0; border-top-right-radius: 3px; border-bottom-right-radius: 3px; }
+  .dia__ev--corteI { margin-left: 0; border-top-left-radius: 3px; border-bottom-left-radius: 3px; }
+  .dia__dots i.pas { background: #a59d88; }
+}

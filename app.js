@@ -583,7 +583,7 @@
           <span class="dia__n">${d.getDate()}</span>
           ${evs.slice(0, 2).map(e => `<span class="dia__ev ${tramo(e)} ${yaPasado(e) ? 'dia__ev--pas' : ''}" data-ir="${esc(e.id)}" title="${esc(e.titulo || 'Plan')}">${etiqueta(e)}</span>`).join('')}
           ${evs.length > 2 ? `<span class="dia__mas">+${evs.length - 2}</span>` : ''}
-          ${evs.length ? `<span class="dia__dots">${evs.slice(0, 3).map(() => '<i></i>').join('')}</span>` : ''}
+          ${evs.some(e => nDias(e) < 2) ? `<span class="dia__dots">${evs.filter(e => nDias(e) < 2).slice(0, 3).map(e => `<i class="${yaPasado(e) ? 'pas' : ''}"></i>`).join('')}</span>` : ''}
         </button>`;
     }
     $('#calGrid').innerHTML = html;
