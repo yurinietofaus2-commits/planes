@@ -731,6 +731,9 @@
       guardarCache();
       status('');
       render();
+      abrirPendiente();
+      pintarAvisosMovil();
+      refrescarAvisos();
       if (!yo) abrirQuien();
     } catch (e) {
       status('No se ha podido conectar con la hoja de cálculo. ' + (cache ? 'Mostrando la última copia guardada.' : 'Revisa la conexión y recarga.'), true);
@@ -1125,6 +1128,8 @@
     const b = $('#mnSalir');
     if (!b.dataset.seguro) { b.dataset.seguro = '1'; b.textContent = '¿Seguro? Necesitarás tu código para volver'; return; }
     cerrarMenuYo();
+    try { const g = JSON.parse(store.get('planes_push') || 'null'); if (g && g.token) apiPost({ action: 'unsubscribe', token: g.token }); } catch (err) {}
+    store.del('planes_push');
     store.del(LS_YO);
     yo = null; notas = [];
     guardarCache();
@@ -1208,6 +1213,163 @@
   document.addEventListener('mouseout', e => {
     const cont = e.target.closest('[data-rate]');
     if (cont && !cont.contains(e.relatedTarget)) cont.querySelectorAll('[data-pts]').forEach(x => x.classList.remove('hover'));
+  });
+
+
+  /* ---------- avisos en el móvil (Firebase Cloud Messaging) ---------- */
+  const LS_PUSH = 'planes_push';          // {token, nombre, fecha}
+  const LS_BANNER = 'planes_banner_avisos';
+  const FB = window.PLANES_FIREBASE, VAPID = window.PLANES_VAPID;
+  const esIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const instalada = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const pushSoportado = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  function estadoPush() {
+    if (!FB || !VAPID) return 'nofb';
+    if (esIOS && !instalada()) return 'ios-navegador';
+    if (!pushSoportado()) return 'no';
+    if (Notification.permission === 'denied') return 'bloqueado';
+    const g = (() => { try { return JSON.parse(store.get(LS_PUSH) || 'null'); } catch (e) { return null; } })();
+    if (Notification.permission === 'granted' && g && g.token && yo && g.nombre === yo) return 'activo';
+    return 'pendiente';
+  }
+  let fbListo = null;
+  function cargarScript(src) {
+    return new Promise((ok, ko) => { const sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = ko; document.head.appendChild(sc); });
+  }
+  function firebaseMsg() {
+    if (!fbListo) fbListo = (async () => {
+      await cargarScript('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js');
+      await cargarScript('https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js');
+      if (!firebase.apps.length) firebase.initializeApp(FB);
+      const reg = await navigator.serviceWorker.register('firebase-messaging-sw.js', { scope: './' });
+      await navigator.serviceWorker.ready;
+      const m = firebase.messaging();
+      m.onMessage(pl => {   // con la app abierta: aviso dentro de la web y recarga
+        const d = pl.data || {};
+        toast((d.titulo || 'Aviso') + (d.cuerpo ? ' · ' + d.cuerpo : ''));
+        cargar();
+      });
+      return { m, reg };
+    })().catch(e => { fbListo = null; throw e; });
+    return fbListo;
+  }
+  async function obtenerToken() {
+    const { m, reg } = await firebaseMsg();
+    return m.getToken({ vapidKey: VAPID, serviceWorkerRegistration: reg });
+  }
+  async function guardarToken(token) {
+    const r = await apiPost({ action: 'subscribe', token, plataforma: esIOS ? 'ios' : /Android/i.test(navigator.userAgent) ? 'android' : 'otro' });
+    if (!r.ok) throw new Error(r.error || 'api');
+    store.set(LS_PUSH, JSON.stringify({ token, nombre: yo, fecha: Date.now() }));
+  }
+  async function activarAvisos() {
+    const est = estadoPush();
+    if (est !== 'pendiente' && est !== 'activo') { mostrarAyudaAvisos(est); return; }
+    if (!yo) { toast('Primero elige quién eres', true); return; }
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { mostrarAyudaAvisos(perm === 'denied' ? 'bloqueado' : 'pendiente'); return; }
+      toast('Activando avisos…');
+      const token = await obtenerToken();
+      if (!token) throw new Error('sin token');
+      await guardarToken(token);
+      pintarAvisosMovil();
+      toast('🔔 ¡Avisos activados en este móvil!');
+    } catch (e) {
+      console.error('avisos', e);
+      toast('No se pudieron activar los avisos. Inténtalo de nuevo', true);
+    }
+  }
+  async function quitarAvisos() {
+    const g = (() => { try { return JSON.parse(store.get(LS_PUSH) || 'null'); } catch (e) { return null; } })();
+    try {
+      if (g && g.token) await apiPost({ action: 'unsubscribe', token: g.token });
+      const { m } = await firebaseMsg(); await m.deleteToken();
+    } catch (e) { /* aunque falle, se olvida aquí */ }
+    store.del(LS_PUSH);
+    pintarAvisosMovil();
+    toast('Avisos desactivados en este móvil');
+  }
+  function mostrarAyudaAvisos(est) {
+    const c = $('#avisosCuerpo');
+    $('#btnAvisosQuitar').hidden = est !== 'activo';
+    if (est === 'ios-navegador') {
+      c.innerHTML = `<h2>Añádela a tu pantalla de inicio</h2>
+        <p class="muted">En iPhone, Apple solo permite avisos a las webs que se añaden como app. Es un momento:</p>
+        <ol class="pasos">
+          <li>Toca el botón <b>Compartir</b> <span class="ico-share" aria-hidden="true"></span> de Safari (abajo o arriba de la pantalla).</li>
+          <li>Elige <b>«Añadir a pantalla de inicio»</b> y pulsa <b>Añadir</b>.</li>
+          <li>Abre <b>Planes</b> desde el nuevo icono y toca <b>🔔 Activar avisos</b>.</li>
+        </ol>`;
+    } else if (est === 'bloqueado') {
+      c.innerHTML = `<h2>Avisos bloqueados</h2>
+        <p class="muted">Este móvil tiene bloqueadas las notificaciones de Planes. Para activarlas:</p>
+        <ol class="pasos">
+          <li><b>iPhone:</b> Ajustes → Notificaciones → Planes → Permitir notificaciones.</li>
+          <li><b>Android:</b> mantén pulsado el icono de Planes → Información de la app → Notificaciones, o en Chrome: ⋮ → Configuración → Configuración de sitios → Notificaciones.</li>
+        </ol>
+        <p class="muted">Luego vuelve aquí y toca <b>🔔 Activar avisos</b>.</p>`;
+    } else if (est === 'activo') {
+      c.innerHTML = `<h2>🔔 Avisos activados</h2>
+        <p class="muted">Este móvil recibirá avisos de planes nuevos, cambios de fecha, gente que se apunta, notas privadas para ti, el recordatorio la víspera y la petición de voto.</p>`;
+    } else if (est === 'no' || est === 'nofb') {
+      c.innerHTML = `<h2>Este navegador no admite avisos</h2>
+        <p class="muted">Prueba desde Chrome en Android, o en iPhone añadiendo la web a la pantalla de inicio con Safari.</p>`;
+    } else {
+      c.innerHTML = `<h2>Activa los avisos</h2><p class="muted">Cuando el móvil pregunte, toca <b>Permitir</b>.</p>`;
+    }
+    $('#dlgAvisos').showModal();
+  }
+  function pintarAvisosMovil() {
+    const est = estadoPush();
+    const b = $('#mnAvisos');
+    b.textContent = est === 'activo' ? '🔔 Avisos activados ✓' : est === 'ios-navegador' ? '🔔 Recibir avisos (instalar en iPhone)' : '🔔 Activar avisos en este móvil';
+    const verBanner = !!yo && (est === 'pendiente' || est === 'ios-navegador') && store.get(LS_BANNER) !== 'no';
+    $('#bannerAvisos').hidden = !verBanner;
+    $('#mnInstalar').hidden = !instalarEvt;
+  }
+  $('#mnAvisos').addEventListener('click', () => {
+    cerrarMenuYo();
+    const est = estadoPush();
+    if (est === 'activo') mostrarAyudaAvisos('activo'); else activarAvisos();
+  });
+  $('#btnAvisosQuitar').addEventListener('click', () => { $('#dlgAvisos').close(); quitarAvisos(); });
+  $('#btnBannerAvisos').addEventListener('click', () => activarAvisos());
+  $('#btnBannerCerrar').addEventListener('click', () => { store.set(LS_BANNER, 'no'); pintarAvisosMovil(); });
+
+  // Android/ordenador: botón propio para instalar la app
+  let instalarEvt = null;
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); instalarEvt = e; pintarAvisosMovil(); });
+  $('#mnInstalar').addEventListener('click', async () => {
+    cerrarMenuYo();
+    if (!instalarEvt) return;
+    instalarEvt.prompt();
+    try { await instalarEvt.userChoice; } catch (e) {}
+    instalarEvt = null; pintarAvisosMovil();
+  });
+  window.addEventListener('appinstalled', () => { instalarEvt = null; pintarAvisosMovil(); toast('📲 App instalada'); });
+
+  // si ya había permiso, renueva el token sin preguntar (una vez al día) y por si cambia de persona
+  async function refrescarAvisos() {
+    if (!yo || !pushSoportado() || Notification.permission !== 'granted' || (esIOS && !instalada())) return;
+    const g = (() => { try { return JSON.parse(store.get(LS_PUSH) || 'null'); } catch (e) { return null; } })();
+    if (g && g.nombre === yo && Date.now() - (g.fecha || 0) < 86400000) { firebaseMsg().catch(() => {}); return; }
+    try { const t = await obtenerToken(); if (t) await guardarToken(t); pintarAvisosMovil(); } catch (e) { console.warn('avisos', e); }
+  }
+
+  // abrir un plan desde un aviso (?plan=ID) o desde el service worker
+  let planPendiente = new URLSearchParams(location.search).get('plan');
+  if (planPendiente || location.search.includes('app=1')) history.replaceState(null, '', location.pathname);
+  function abrirPendiente() {
+    if (!planPendiente || !planes.some(p => p.id === planPendiente)) return;
+    const id = planPendiente; planPendiente = null;
+    desplegados.add(id); render(); setTimeout(() => irA(id), 60);
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => {
+    if (e.data && e.data.tipo === 'abrir') {
+      try { planPendiente = new URL(e.data.url).searchParams.get('plan'); } catch (err) {}
+      cargar();
+    }
   });
 
   /* ---------- inicio ---------- */

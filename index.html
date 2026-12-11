@@ -4,12 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Planes · Cuaderno de salidas</title>
-  <meta name="theme-color" content="#3d5c45">
+  <meta name="theme-color" content="#24382b">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Planes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23f3ecdc'/%3E%3Cpath d='M8 48 L24 24 L32 36 L40 22 L56 48 Z' fill='%233d5c45'/%3E%3Ccircle cx='46' cy='16' r='5' fill='%23c9773f'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Nunito+Sans:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=18">
+  <link rel="stylesheet" href="styles.css?v=19">
 </head>
 <body>
   <div class="paper"></div>
@@ -41,6 +47,8 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
           </button>
           <div class="yo__menu" id="menuYo" hidden>
+            <button type="button" id="mnAvisos">🔔 Activar avisos en este móvil</button>
+            <button type="button" id="mnInstalar" hidden>📲 Instalar la app</button>
             <button type="button" id="mnCodigo">🔑 Mi código personal</button>
             <button type="button" id="mnPersona">＋ Añadir persona</button>
             <button type="button" id="mnSalir">↩ Salir en este dispositivo</button>
@@ -56,6 +64,12 @@
 
   <main class="wrap">
     <div class="status" id="status" hidden></div>
+    <div class="banner-avisos" id="bannerAvisos" hidden>
+      <span class="banner-avisos__ico">🔔</span>
+      <span class="banner-avisos__txt"><b>¿Te avisamos en el móvil?</b> Planes nuevos, quién se apunta, notas y recordatorios.</span>
+      <button type="button" class="btn btn--primary btn--sm" id="btnBannerAvisos">Activar</button>
+      <button type="button" class="iconbtn" id="btnBannerCerrar" aria-label="Ahora no"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
 
     <section id="secProximos">
       <h2 class="sec-title"><span>Próximos</span></h2>
@@ -241,6 +255,16 @@
     </div>
   </dialog>
 
+  <!-- Avisos -->
+  <dialog id="dlgAvisos" class="dlg dlg--small">
+    <div class="dlg__body" id="avisosCuerpo"></div>
+    <footer class="dlg__foot">
+      <button type="button" class="btn btn--ghost" id="btnAvisosQuitar" hidden>Desactivar en este móvil</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn--primary" data-cerrar-dlg>Entendido</button>
+    </footer>
+  </dialog>
+
   <!-- Mi código -->
   <dialog id="dlgCodigo" class="dlg dlg--small">
     <div class="dlg__body">
@@ -301,7 +325,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="config.js?v=18"></script>
-  <script src="app.js?v=18"></script>
+  <script src="config.js?v=19"></script>
+  <script src="app.js?v=19"></script>
 </body>
 </html>
