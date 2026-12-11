@@ -428,7 +428,22 @@ function registrar(ss, yo, accion, planId, titulo, detalle) {
 function registrarFilas(ss, filas) {
   if (!filas.length) return;
   const sh = hojaRegistro(ss);
+  limpiarRegistro(sh);
   sh.getRange(sh.getLastRow() + 1, 1, filas.length, 6).setNumberFormat('@').setValues(filas);
+}
+
+// borra las filas de más de 3 meses (las filas van en orden de fecha)
+const DIAS_REGISTRO = 90;
+function limpiarRegistro(sh) {
+  const n = sh.getLastRow();
+  if (n < 2) return;
+  const corte = Utilities.formatDate(new Date(Date.now() - DIAS_REGISTRO * 86400000), TZ, 'yyyy-MM-dd');
+  const primera = String(sh.getRange(2, 1).getDisplayValue()).slice(0, 10);
+  if (!primera || primera >= corte) return;          // lo normal: no hay nada viejo, una sola lectura
+  const fechas = sh.getRange(2, 1, n - 1, 1).getDisplayValues();
+  let k = 0;
+  while (k < fechas.length && fechas[k][0] && String(fechas[k][0]).slice(0, 10) < corte) k++;
+  if (k) sh.deleteRows(2, k);
 }
 
 function registrarVistas(ss, hoja, ids, yo) {
